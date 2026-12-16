@@ -20,6 +20,15 @@ struct LivePoseCoachView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 videoArea
+                // 快门：按指导摆好姿势后直接拍，存入系统相册（仅内置摄像头模式）
+                VStack(spacing: 6) {
+                    ShutterButton(isEnabled: videoInput.canCapturePhoto,
+                                  isCapturing: videoInput.isCapturingPhoto) {
+                        videoInput.capturePhotoToLibrary()
+                    }
+                    CaptureFeedbackLabel(manager: videoInput)
+                }
+                .frame(maxWidth: .infinity)
                 if !videoInput.state.isRunning { notRunningHint }
                 statusRow
                 if videoInput.poseReport.isDetected {

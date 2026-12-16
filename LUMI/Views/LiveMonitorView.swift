@@ -152,6 +152,16 @@ struct LiveMonitorView: View {
                 .disabled(videoInput.previewProvider == nil)
             }
 
+            // 快门：摆好姿势直接拍，存入系统相册（仅内置摄像头模式）
+            VStack(spacing: 6) {
+                ShutterButton(isEnabled: videoInput.canCapturePhoto,
+                              isCapturing: videoInput.isCapturingPhoto) {
+                    videoInput.capturePhotoToLibrary()
+                }
+                CaptureFeedbackLabel(manager: videoInput)
+            }
+            .frame(maxWidth: .infinity)
+
             Text("提示：视频输入不会自动启动，必须由你点「开始监看」——这是本 App 的隐私约定。")
                 .font(.system(size: 10))
                 .foregroundStyle(LumiTheme.tertiaryText)
@@ -740,6 +750,17 @@ struct LiveMonitorView: View {
                 .padding(.top, 8)
 
                 Spacer()
+
+                // 全屏快门：底部中央，不遮挡人物主体
+                VStack(spacing: 6) {
+                    ShutterButton(isEnabled: videoInput.canCapturePhoto,
+                                  isCapturing: videoInput.isCapturingPhoto) {
+                        videoInput.capturePhotoToLibrary()
+                    }
+                    CaptureFeedbackLabel(manager: videoInput)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 8)
 
                 HStack(spacing: 10) {
                     quickToggle(title: "三分法", isOn: $settings.overlay.showThirds)

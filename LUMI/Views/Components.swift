@@ -395,3 +395,50 @@ struct LimitationBadge: View {
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
+
+/// 快门按钮：底部中央的圆形大按钮，拍照存相册。
+/// 只在内置摄像头模式可用；不可用时置灰并在旁侧文案里说明原因（不假装能拍）。
+struct ShutterButton: View {
+    var isEnabled: Bool
+    var isCapturing: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .stroke(isEnabled ? Color.white : LumiTheme.tertiaryText, lineWidth: 4)
+                    .frame(width: 68, height: 68)
+                if isCapturing {
+                    ProgressView()
+                        .tint(.white)
+                } else {
+                    Circle()
+                        .fill(isEnabled ? Color.white : LumiTheme.tertiaryText.opacity(0.5))
+                        .frame(width: 54, height: 54)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled || isCapturing)
+        .accessibilityLabel("拍照并保存到相册")
+    }
+}
+
+/// 快门下方的反馈文案：成功绿色、失败红色；无反馈时显示可用性说明。
+struct CaptureFeedbackLabel: View {
+    @ObservedObject var manager: VideoInputManager
+
+    var body: some View {
+        if let feedback = manager.captureFeedback {
+            Text(feedback)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(manager.captureSucceeded ? LumiTheme.success : LumiTheme.danger)
+                .multilineTextAlignment(.center)
+        } else if !manager.canCapturePhoto {
+            Text("拍照仅在「内置摄像头」模式可用")
+                .font(.system(size: 11))
+                .foregroundStyle(LumiTheme.tertiaryText)
+        }
+    }
+}

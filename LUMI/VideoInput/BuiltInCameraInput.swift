@@ -30,6 +30,10 @@ final class BuiltInCameraInput: NSObject, VideoInputSource {
     private let sessionQueue = DispatchQueue(label: "com.lumi.builtin.session")
     private let outputQueue = DispatchQueue(label: "com.lumi.builtin.output", qos: .userInitiated)
     private let videoOutput = AVCaptureVideoDataOutput()
+    /// 快门拍照输出：与 VideoDataOutput 共存于同一会话，拍照不中断姿势/构图分析帧流。
+    private let photoOutput = AVCapturePhotoOutput()
+    /// 进行中的拍照回调（按 settings.uniqueID 索引，delegate 回来时取走）
+    private var pendingCaptures: [Int64: (Result<Data, Error>) -> Void] = [:]
     private var runtimeErrorObserver: NSObjectProtocol?
     private(set) var isRunning = false
 
@@ -129,6 +133,16 @@ final class BuiltInCameraInput: NSObject, VideoInputSource {
                 session.addOutput(videoOutput)
             }
 
+            // 快门拍照输出：加不上不影响监看与分析，仅拍照不可用，所以失败不抛错
+            if !session.outputs.contains(photoOutput), session.canAddOutput(photoOutput) {
+                session.addOutput(photoOutput)
+                // 尽量用当前格式支持的最大照片尺寸（受 .high 预设的 activeFormat 约束）
+                if let maxDims = camera.activeFormat.supportedMaxPhotoDimensions
+                    .max(by: { Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height) }) {
+                    photoOutput.maxPhotoDimensions = maxDims
+                }
+            }
+
             // 内置摄像头需要跟随设备方向旋转，否则横屏时画面会侧倒
             if let connection = videoOutput.connection(with: .video) {
                 let angle = Self.rotationAngle(for: UIDevice.current.orientation)
@@ -174,6 +188,35 @@ final class BuiltInCameraInput: NSObject, VideoInputSource {
         }
     }
 
+    /// 当前是否能拍照（会话在跑且照片输出已挂上）
+    var canCapturePhoto: Bool {
+        session.isRunning && session.outputs.contains(photoOutput)
+    }
+
+    /// 按下快门：拍一张 JPEG，数据经 completion 回到主线程。
+    /// 拍照走独立的 PhotoOutput，不抢 VideoDataOutput 的帧，指导管线不受影响。
+    func capturePhoto(completion: @escaping (Result<Data, Error>) -> Void) {
+        sessionQueue.async { [weak self] in
+            guard let self, self.canCapturePhoto else {
+                DispatchQueue.main.async {
+                    completion(.failure(VideoInputFailure.configurationFailed("内置摄像头未在运行，无法拍照")))
+                }
+                return
+            }
+            // 照片方向跟随当前设备方向，与预览/分析帧保持一致
+            if let connection = self.photoOutput.connection(with: .video) {
+                let angle = Self.rotationAngle(for: UIDevice.current.orientation)
+                if connection.isVideoRotationAngleSupported(angle) {
+                    connection.videoRotationAngle = angle
+                }
+            }
+            let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+            settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
+            self.pendingCaptures[settings.uniqueID] = completion
+            self.photoOutput.capturePhoto(with: settings, delegate: self)
+        }
+    }
+
     static func rotationAngle(for orientation: UIDeviceOrientation) -> CGFloat {
         switch orientation {
         case .portrait: return 90
@@ -211,5 +254,28 @@ extension BuiltInCameraInput: AVCaptureVideoDataOutputSampleBufferDelegate {
                        didDrop sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         stats.droppedFrames += 1
+    }
+}
+
+// MARK: - 快门拍照回调
+
+extension BuiltInCameraInput: AVCapturePhotoCaptureDelegate {
+
+    func photoOutput(_ output: AVCapturePhotoOutput,
+                     didFinishProcessingPhoto photo: AVCapturePhoto,
+                     error: Error?) {
+        let completion = pendingCaptures.removeValue(forKey: photo.resolvedSettings.uniqueID)
+        guard let completion else { return }
+        if let error {
+            DispatchQueue.main.async { completion(.failure(error)) }
+            return
+        }
+        guard let data = photo.fileDataRepresentation() else {
+            DispatchQueue.main.async {
+                completion(.failure(VideoInputFailure.configurationFailed("拍照完成但没有拿到照片数据")))
+            }
+            return
+        }
+        DispatchQueue.main.async { completion(.success(data)) }
     }
 }

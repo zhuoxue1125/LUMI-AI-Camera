@@ -116,6 +116,19 @@ enum PhotoExporter {
         }
     }
 
+    /// 把内存中的照片数据（如快门刚拍的 JPEG）写入相册。
+    /// 先落临时文件再走 ``save(at:creationDate:)``，权限与写入逻辑只此一份。
+    static func save(data: Data, filename: String) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            throw Failure.writeFailed("临时文件写入失败：\(error.localizedDescription)")
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await save(at: url, creationDate: Date())
+    }
+
     /// 一次导出多张，返回逐张的结果。
     ///
     /// 不因为某一张失败就中断整批 —— 导出是用户可见的动作，

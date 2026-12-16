@@ -28,6 +28,12 @@ final class VideoInputManager: NSObject, ObservableObject {
     @Published private(set) var externalDeviceCount: Int = 0
     /// 能力提示：例如在 iPhone 上选择 UVC 直连时的解释
     @Published private(set) var capabilityNotice: String?
+    /// 快门状态：正在拍照（防连点）
+    @Published private(set) var isCapturingPhoto = false
+    /// 最近一次拍照结果文案（成功/失败原因），UI 直接展示
+    @Published private(set) var captureFeedback: String?
+    /// 最近一次拍照是否成功（决定反馈文案颜色）
+    @Published private(set) var captureSucceeded = false
 
     // MARK: - 分析结果（由管线回调更新）
 
@@ -200,6 +206,57 @@ final class VideoInputManager: NSObject, ObservableObject {
         if !exposureMeterEnabled {
             exposureMetrics = nil
         }
+    }
+
+    // MARK: - 快门拍照（仅内置摄像头）
+
+    /// 快门是否可用：只有内置摄像头模式有 PhotoOutput；
+    /// 网络中继 / UVC 监看的是外部相机画面，本 App 无法替它按下快门。
+    var canCapturePhoto: Bool {
+        (source as? BuiltInCameraInput)?.canCapturePhoto ?? false
+    }
+
+    /// 按下快门并把照片存入系统相册（仅添加权限）。
+    func capturePhotoToLibrary() {
+        guard !isCapturingPhoto else { return }
+        guard let camera = source as? BuiltInCameraInput, camera.canCapturePhoto else {
+            captureSucceeded = false
+            captureFeedback = "拍照只在「内置摄像头」模式可用，请先在输入面板切换并开始监看。"
+            return
+        }
+        isCapturingPhoto = true
+        captureFeedback = nil
+        camera.capturePhoto { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let data):
+                let stamp = Self.captureFilenameStamp()
+                Task { @MainActor in
+                    do {
+                        try await PhotoExporter.save(data: data, filename: "LUMI-\(stamp).jpg")
+                        self.captureSucceeded = true
+                        self.captureFeedback = "已保存到相册"
+                        DiagnosticsLog.shared.info(.videoInput, "快门拍照已存入相册（\(data.count / 1024) KB）")
+                    } catch {
+                        self.captureSucceeded = false
+                        self.captureFeedback = (error as? LocalizedError)?.errorDescription
+                            ?? "保存到相册失败：\(error.localizedDescription)"
+                        DiagnosticsLog.shared.warning(.videoInput, "快门照片保存失败：\(error.localizedDescription)")
+                    }
+                    self.isCapturingPhoto = false
+                }
+            case .failure(let error):
+                self.captureSucceeded = false
+                self.captureFeedback = "拍照失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+                self.isCapturingPhoto = false
+            }
+        }
+    }
+
+    private static func captureFilenameStamp() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return formatter.string(from: Date())
     }
 
     /// 扫描外接 UVC 设备（在 iPad 上有效；iPhone 上恒为 0）

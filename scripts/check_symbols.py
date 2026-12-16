@@ -56,6 +56,8 @@ SYSTEM_TYPES = {
     "CGImageSourceCreateImageAtIndex", "CGImageSourceCopyPropertiesAtIndex",
     # AVFoundation
     "AVCaptureSession", "AVCaptureDevice", "AVCaptureVideoPreviewLayer", "AVCaptureVideoDataOutput",
+    "AVCapturePhotoOutput", "AVCapturePhotoSettings", "AVCapturePhoto", "AVCapturePhotoCaptureDelegate",
+    "AVVideoCodecKey", "AVVideoCodecType",
     "AVCaptureDeviceInput", "AVCaptureDeviceDiscoverySession", "AVCaptureVideoDataOutputSampleBufferDelegate",
     "AVPlayer", "AVPlayerLayer", "AVPlayerItem", "AVPlayerItemVideoOutput", "AVAudioSession",
     "AVCaptureConnection", "AVCaptureVideoRotationAngle", "AVCaptureDeviceRotationCoordinator",
