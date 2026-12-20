@@ -544,7 +544,7 @@ final class ShutterSound {
 // MARK: - Drawn camera body illustration (picker cards)
 
 struct BodyIllustration: View {
-    let body: BodyTheme
+    let theme: BodyTheme
     let palette: HKPalette
     var body: some View {
         ZStack {
@@ -557,18 +557,18 @@ struct BodyIllustration: View {
                     LinearGradient(colors: [palette.plateTop, palette.plateMid, palette.plateBottom],
                                    startPoint: .top, endPoint: .bottom)
                     HStack {
-                        if body == .x2d {
+                        if theme == .x2d {
                             Text("H")
                                 .font(.system(size: 17, weight: .bold, design: .serif))
                                 .foregroundColor(palette.plateText)
                                 .frame(width: 26, height: 26)
                                 .overlay(Circle().stroke(palette.plateText.opacity(0.7), lineWidth: 1.2))
                         }
-                        EngravedLabel(text: body == .xpan ? "HASSLE KAM  XPAN" : "HASSLE KAM  X2D II",
+                        EngravedLabel(text: theme == .xpan ? "HASSLE KAM  XPAN" : "HASSLE KAM  X2D II",
                                       size: 10, color: palette.plateText, tracking: 2.4)
                         Spacer()
                         // drawn dials on the plate
-                        ForEach(0..<(body == .x2d ? 2 : 1), id: \.self) { _ in
+                        ForEach(0..<(theme == .x2d ? 2 : 1), id: \.self) { _ in
                             ZStack {
                                 Circle().fill(Color(hk: 0x1B1C1E))
                                 ForEach(0..<24, id: \.self) { i in
@@ -607,12 +607,12 @@ struct BodyIllustration: View {
                     .frame(width: 62, height: 62)
                 Circle().fill(Color.white.opacity(0.28)).frame(width: 13, height: 13)
                     .offset(x: -14, y: -16).blur(radius: 2)
-                Text(body == .xpan ? "45" : "55")
+                Text(theme == .xpan ? "45" : "55")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundColor(Color.white.opacity(0.75))
                     .offset(y: 47)
             }
-            .offset(x: body == .xpan ? -38 : -30, y: 16)
+            .offset(x: theme == .xpan ? -38 : -30, y: 16)
             // grip ridges
             VStack(spacing: 5) {
                 ForEach(0..<7, id: \.self) { _ in
@@ -939,7 +939,7 @@ struct ContentView: View {
                     ForEach(bodies, id: \.self) { b in
                         Button { setBody(b, enterCamera: true) } label: {
                             VStack(alignment: .leading, spacing: 10) {
-                                BodyIllustration(body: b, palette: hkPalette(for: b))
+                                BodyIllustration(theme: b, palette: hkPalette(for: b))
                                 HStack(alignment: .firstTextBaseline) {
                                     Text(b == .xpan ? "XPAN" : "X2D II")
                                         .font(.system(size: 21, weight: .bold, design: .serif))
