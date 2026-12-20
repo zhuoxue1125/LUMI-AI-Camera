@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+	<key>CFBundleDisplayName</key><string>HassleKam</string>
+	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>2.0</string>
+	<key>CFBundleVersion</key><string>2</string>
+	<key>LSRequiresIPhoneOS</key><true/>
+	<key>NSCameraUsageDescription</key><string>HassleKam 需要相机权限进行取景拍摄</string>
+	<key>NSPhotoLibraryAddUsageDescription</key><string>HassleKam 需要相册权限保存照片</string>
+	<key>NSPhotoLibraryUsageDescription</key><string>HassleKam 需要相册权限查看与二次处理照片</string>
+	<key>NSMicrophoneUsageDescription</key><string>HassleKam 需要麦克风权限录制实况照片声音</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+	<key>UILaunchStoryboardName</key><string></string>
+	<key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+	<key>UIRequiresFullScreen</key><true/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array><string>UIInterfaceOrientationPortrait</string></array>
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict><key>CFBundleIconFiles</key><array><string>icon-1024</string></array></dict>
+		<key>CFBundleAlternateIcons</key>
+		<dict>
+			<key>AppIcon-Moss</key>
+			<dict><key>CFBundleIconFiles</key><array><string>AppIcon-Moss</string></array></dict>
+			<key>AppIcon-Orange</key>
+			<dict><key>CFBundleIconFiles</key><array><string>AppIcon-Orange</string></array></dict>
+			<key>AppIcon-Noel</key>
+			<dict><key>CFBundleIconFiles</key><array><string>AppIcon-Noel</string></array></dict>
+		</dict>
+	</dict>
+</dict>
+</plist>

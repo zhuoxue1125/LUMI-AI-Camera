@@ -1,0 +1,1193 @@
+import AVFoundation
+import Combine
+import CoreImage
+import ImageIO
+import Photos
+import UIKit
+
+@MainActor
+final class CameraManager: NSObject, ObservableObject {
+    // MARK: Published 状态（UI 绑定）
+    @Published var previewImage: UIImage?
+    @Published var authorized = false
+    @Published var statusText = ""
+    @Published var iso: Float = 100
+    @Published var shutterSeconds: Double = 1.0 / 125
+    @Published var evBias: Float = 0
+    @Published var manualExposure = false
+    @Published var lensLabel = "1×"
+    @Published var availableLenses: [(label: String, type: AVCaptureDevice.DeviceType)] = []
+    @Published var isFront = false
+    @Published var torchOn = false
+    @Published var flashOn = false
+    @Published var histogram: [Float] = Array(repeating: 0, count: 64)
+    @Published var isCapturing = false
+    @Published var countdown = 0
+    @Published var doubleExpStage = 0
+    @Published var lastThumbnail: UIImage?
+    @Published var supportsProRAW = false
+    @Published var intervalRemaining = 0
+
+    // MARK: UI 写入的拍摄参数
+    var preset: FilmPreset = FilmPreset.all[0]
+    var lut: CubeLUT?
+    var lutIntensity: Double = 1
+    var aspect: AspectMode = .xpan
+    var frameStyle: FrameStyle = .classic
+    var mode: ShootMode = .normal
+    var showPeaking = false
+    var showZebra = false
+    var useProRAW = false
+    var useHEIF = false
+    var jpegQuality: Double = 0.95
+    var manualFocus: Float? // nil = 自动对焦
+
+    // MARK: 内部
+    private let session = AVCaptureSession()
+    private let sessionQueue = DispatchQueue(label: "camera.session")
+    private let videoQueue = DispatchQueue(label: "camera.video")
+    private let photoOutput = AVCapturePhotoOutput()
+    private let movieOutput = AVCaptureMovieFileOutput()
+    private let videoOutput = AVCaptureVideoDataOutput()
+    private var device: AVCaptureDevice?
+    private var currentType: AVCaptureDevice.DeviceType = .builtInWideAngleCamera
+    private var position: AVCaptureDevice.Position = .back
+    private var configured = false
+
+    private var activeDelegates: [PhotoDelegate] = []
+    private var movieDelegate: MovieDelegate?
+    private var busyCount = 0
+    private var countdownTimer: Timer?
+    private var burstTimer: Timer?
+    private var intervalTimer: Timer?
+    private var doubleExpFirst: CIImage?
+    private var lastHistogramTime: CFTimeInterval = 0
+
+    // Live Art 待配对状态
+    private var liveAssetID: String?
+    private var livePhotoData: Data?
+    private var livePhotoMetadata: [String: Any] = [:]
+    private var liveMovieURL: URL?
+    private var liveMovieFailed = false
+    private var livePhotoFinished = false
+
+    // 预览节流 + Night ART 累积（videoQueue 访问）
+    nonisolated(unsafe) private var lastFrameTime: CFTimeInterval = 0
+    nonisolated(unsafe) private var nightActive = false
+    nonisolated(unsafe) private var nightImage: CIImage?
+    nonisolated(unsafe) private var nightStart: CFTimeInterval = 0
+    nonisolated(unsafe) private var nightAspectRatio: CGFloat = 65.0 / 24.0
+    nonisolated(unsafe) private var lastNightProgress: Int = -1
+    nonisolated(unsafe) private let nightLock = NSLock()
+
+    // MARK: - 启动 / 配置
+
+    func start() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            authorized = true
+            configure()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                Task { @MainActor in
+                    self?.authorized = granted
+                    if granted { self?.configure() } else { self?.statusText = "未获得相机权限" }
+                }
+            }
+        default:
+            statusText = "相机权限被拒绝，请在系统设置中开启"
+        }
+    }
+
+    private func discoverLenses() {
+        let types: [(String, AVCaptureDevice.DeviceType)] = [
+            ("0.5×", .builtInUltraWideCamera),
+            ("1×", .builtInWideAngleCamera),
+            ("长焦", .builtInTelephotoCamera),
+        ]
+        availableLenses = types.filter {
+            AVCaptureDevice.default($0.1, for: .video, position: .back) != nil
+        }.map { (label: $0.0, type: $0.1) }
+    }
+
+    private func configure() {
+        if configured {
+            sessionQueue.async { [weak self] in
+                guard let self, !self.session.isRunning else { return }
+                self.session.startRunning()
+            }
+            return
+        }
+        configured = true
+        discoverLenses()
+        let type = currentType
+        let pos = position
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.session.beginConfiguration()
+            self.session.sessionPreset = .photo
+            self.attachDevice(type: type, position: pos)
+            if self.session.canAddOutput(self.photoOutput) {
+                self.session.addOutput(self.photoOutput)
+                self.photoOutput.maxPhotoQualityPrioritization = .quality
+                self.photoOutput.isHighResolutionCaptureEnabled = true
+            }
+            self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+            self.videoOutput.alwaysDiscardsLateVideoFrames = true
+            self.videoOutput.setSampleBufferDelegate(self, queue: self.videoQueue)
+            if self.session.canAddOutput(self.videoOutput) { self.session.addOutput(self.videoOutput) }
+            if self.session.canAddOutput(self.movieOutput) { self.session.addOutput(self.movieOutput) }
+            self.session.commitConfiguration()
+            self.applyConnectionSettings(position: pos)
+            self.session.startRunning()
+            let proRAW = self.photoOutput.isAppleProRAWSupported
+            Task { @MainActor in self.supportsProRAW = proRAW }
+        }
+    }
+
+    /// 在 sessionQueue 上调用；须处于 begin/commitConfiguration 之间（configure 首次除外亦可）。
+    private func attachDevice(type: AVCaptureDevice.DeviceType, position pos: AVCaptureDevice.Position) {
+        let dev = AVCaptureDevice.default(type, for: .video, position: pos)
+            ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: pos)
+        guard let dev, let input = try? AVCaptureDeviceInput(device: dev) else { return }
+        for old in session.inputs { session.removeInput(old) }
+        if session.canAddInput(input) { session.addInput(input) }
+        device = dev
+        if pos == .back { currentType = dev.deviceType }
+    }
+
+    private func applyConnectionSettings(position pos: AVCaptureDevice.Position) {
+        for output in [videoOutput, movieOutput, photoOutput] as [AVCaptureOutput] {
+            guard let conn = output.connection(with: .video) else { continue }
+            if #available(iOS 17.0, *) {
+                if conn.isVideoRotationAngleSupported(90) { conn.videoRotationAngle = 90 }
+            } else {
+                if conn.isVideoOrientationSupported { conn.videoOrientation = .portrait }
+            }
+            if conn.isVideoMirroringSupported {
+                conn.automaticallyAdjustsVideoMirroring = false
+                conn.isVideoMirrored = (pos == .front)
+            }
+        }
+    }
+
+    private func reconfigureInput(type: AVCaptureDevice.DeviceType, position pos: AVCaptureDevice.Position) {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.session.beginConfiguration()
+            self.attachDevice(type: type, position: pos)
+            self.session.commitConfiguration()
+            self.applyConnectionSettings(position: pos)
+            let proRAW = self.photoOutput.isAppleProRAWSupported
+            Task { @MainActor in self.supportsProRAW = proRAW }
+        }
+    }
+
+    func switchLens(type: AVCaptureDevice.DeviceType, label: String) {
+        position = .back
+        isFront = false
+        lensLabel = label
+        torchOn = false
+        reconfigureInput(type: type, position: .back)
+    }
+
+    func toggleFrontBack() {
+        isFront.toggle()
+        position = isFront ? .front : .back
+        torchOn = false
+        if isFront {
+            lensLabel = "前置"
+            reconfigureInput(type: .builtInWideAngleCamera, position: .front)
+        } else {
+            lensLabel = availableLenses.first { $0.type == currentType }?.label ?? "1×"
+            reconfigureInput(type: currentType, position: .back)
+        }
+    }
+
+    // MARK: - 对焦 / 曝光 / 灯
+
+    func focus(at normalized: CGPoint) {
+        guard let dev = device else { return }
+        manualFocus = nil
+        let manual = manualExposure
+        sessionQueue.async {
+            do {
+                try dev.lockForConfiguration()
+                // 竖屏预览坐标 → 传感器横屏坐标（近似）
+                let p = CGPoint(x: normalized.y, y: 1 - normalized.x)
+                if dev.isFocusPointOfInterestSupported {
+                    dev.focusPointOfInterest = p
+                    if dev.isFocusModeSupported(.autoFocus) { dev.focusMode = .autoFocus }
+                }
+                if dev.isExposurePointOfInterestSupported {
+                    dev.exposurePointOfInterest = p
+                    if !manual, dev.isExposureModeSupported(.autoExpose) { dev.exposureMode = .autoExpose }
+                }
+                dev.unlockForConfiguration()
+            } catch {}
+        }
+    }
+
+    func applyManualFocus() {
+        guard let dev = device else { return }
+        let value = manualFocus
+        sessionQueue.async {
+            do {
+                try dev.lockForConfiguration()
+                if let value {
+                    if dev.isFocusModeSupported(.locked) {
+                        dev.setFocusModeLocked(lensPosition: min(max(value, 0), 1), completionHandler: nil)
+                    }
+                } else if dev.isFocusModeSupported(.continuousAutoFocus) {
+                    dev.focusMode = .continuousAutoFocus
+                }
+                dev.unlockForConfiguration()
+            } catch {}
+        }
+    }
+
+    func applyExposure() {
+        guard let dev = device else { return }
+        let manual = manualExposure, isoV = iso, shutter = shutterSeconds, ev = evBias
+        sessionQueue.async {
+            do {
+                try dev.lockForConfiguration()
+                if manual {
+                    let clampedISO = min(max(isoV, dev.activeFormat.minISO), dev.activeFormat.maxISO)
+                    let minDur = dev.activeFormat.minExposureDuration
+                    let maxDur = dev.activeFormat.maxExposureDuration
+                    var dur = CMTime(seconds: shutter, preferredTimescale: 1_000_000)
+                    if CMTimeCompare(dur, minDur) < 0 { dur = minDur }
+                    if CMTimeCompare(dur, maxDur) > 0 { dur = maxDur }
+                    dev.setExposureModeCustom(duration: dur, iso: clampedISO, completionHandler: nil)
+                } else {
+                    if dev.isExposureModeSupported(.continuousAutoExposure) {
+                        dev.exposureMode = .continuousAutoExposure
+                    }
+                    let bias = min(max(ev, dev.minExposureTargetBias), dev.maxExposureTargetBias)
+                    dev.setExposureTargetBias(bias, completionHandler: nil)
+                }
+                dev.unlockForConfiguration()
+            } catch {}
+        }
+    }
+
+    func toggleTorch() {
+        guard let dev = device, dev.hasTorch, dev.isTorchAvailable else {
+            statusText = "当前镜头不支持手电筒"
+            return
+        }
+        torchOn.toggle()
+        let on = torchOn
+        sessionQueue.async {
+            do {
+                try dev.lockForConfiguration()
+                dev.torchMode = on ? .on : .off
+                dev.unlockForConfiguration()
+            } catch {}
+        }
+    }
+
+    func toggleFlash() {
+        flashOn.toggle()
+    }
+
+    // MARK: - 忙碌状态
+
+    private func beginBusy() {
+        busyCount += 1
+        refreshCapturing()
+    }
+
+    private func endBusy() {
+        busyCount = max(0, busyCount - 1)
+        refreshCapturing()
+    }
+
+    private func refreshCapturing() {
+        isCapturing = busyCount > 0 || burstTimer != nil || intervalTimer != nil || countdownTimer != nil
+    }
+
+    // MARK: - 拍摄入口
+
+    func capture(timerSeconds: Int = 0) {
+        guard authorized else { statusText = "相机未就绪"; return }
+        guard countdownTimer == nil else { return }
+        if timerSeconds > 0 {
+            countdown = timerSeconds
+            statusText = "\(timerSeconds) 秒后拍摄"
+            countdownTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.countdownTick() }
+            }
+            refreshCapturing()
+            return
+        }
+        performCapture()
+    }
+
+    private func countdownTick() {
+        countdown -= 1
+        if countdown <= 0 {
+            countdown = 0
+            countdownTimer?.invalidate()
+            countdownTimer = nil
+            refreshCapturing()
+            performCapture()
+        } else {
+            statusText = "\(countdown) 秒后拍摄"
+        }
+    }
+
+    private func performCapture() {
+        // 多步模式不允许与上一张重叠；普通/快速可并发（连拍走单张通道）
+        if busyCount > 0, mode != .normal, mode != .fast {
+            statusText = "正在处理上一张…"
+            return
+        }
+        switch mode {
+        case .normal:
+            captureSingle(quality: .quality, applyFrame: true, aspectOverride: nil,
+                          upscaleFactor: nil, allowProRAW: true, message: "已保存到相册")
+        case .fast:
+            captureSingle(quality: .speed, applyFrame: false, aspectOverride: nil,
+                          upscaleFactor: nil, allowProRAW: false, message: "已保存到相册")
+        case .pano:
+            captureSingle(quality: .quality, applyFrame: true, aspectOverride: .xpan,
+                          upscaleFactor: nil, allowProRAW: true, message: "XPAN 全景已保存")
+        case .up:
+            captureSingle(quality: .quality, applyFrame: true, aspectOverride: nil,
+                          upscaleFactor: 2, allowProRAW: false, message: "UP 超高像素已保存")
+        case .hq:
+            captureHQ()
+        case .hqRaw:
+            captureHQRaw()
+        case .night:
+            captureNight()
+        case .live:
+            captureLive()
+        case .doubleExp:
+            captureDoubleExp()
+        }
+    }
+
+    // MARK: 连拍 / 间隔
+
+    func burstStart() {
+        guard authorized, burstTimer == nil else { return }
+        statusText = "连拍中…"
+        burstShot()
+        burstTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.burstShot() }
+        }
+        refreshCapturing()
+    }
+
+    func burstStop() {
+        guard burstTimer != nil else { return }
+        burstTimer?.invalidate()
+        burstTimer = nil
+        refreshCapturing()
+        statusText = "连拍结束"
+    }
+
+    private func burstShot() {
+        captureSingle(quality: .speed, applyFrame: true, aspectOverride: nil,
+                      upscaleFactor: nil, allowProRAW: false, message: "连拍已保存")
+    }
+
+    func intervalStart(count: Int, seconds: Int) {
+        guard authorized, intervalTimer == nil, count > 0, seconds > 0 else { return }
+        intervalRemaining = count
+        statusText = "间隔拍摄开始，共 \(count) 张"
+        intervalTick()
+        guard intervalRemaining > 0 else { return }
+        intervalTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(seconds), repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.intervalTick() }
+        }
+        refreshCapturing()
+    }
+
+    func intervalStop() {
+        guard intervalTimer != nil || intervalRemaining > 0 else { return }
+        intervalTimer?.invalidate()
+        intervalTimer = nil
+        intervalRemaining = 0
+        refreshCapturing()
+        statusText = "间隔拍摄已停止"
+    }
+
+    private func intervalTick() {
+        guard intervalRemaining > 0 else {
+            intervalTimer?.invalidate()
+            intervalTimer = nil
+            refreshCapturing()
+            return
+        }
+        intervalRemaining -= 1
+        performCapture()
+        if intervalRemaining == 0 {
+            intervalTimer?.invalidate()
+            intervalTimer = nil
+            refreshCapturing()
+            statusText = "间隔拍摄完成"
+        } else {
+            statusText = "间隔拍摄中，剩余 \(intervalRemaining) 张"
+        }
+    }
+
+    // MARK: - 底层单张拍摄
+
+    private enum RawMode { case none, proRAW, bayerPlusJPEG }
+
+    struct PhotoResult {
+        var processedData: Data?
+        var rawData: Data?
+        var metadata: [String: Any] = [:]
+        var error: String?
+    }
+
+    private func capturePhotoData(quality: AVCapturePhotoOutput.QualityPrioritization,
+                                  rawMode: RawMode,
+                                  highResolution: Bool,
+                                  completion: @escaping @MainActor (PhotoResult) -> Void) {
+        let settings: AVCapturePhotoSettings
+        switch rawMode {
+        case .bayerPlusJPEG:
+            guard let rawType = photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
+                AVCapturePhotoOutput.isBayerRAWPixelFormat($0)
+            }) else {
+                completion(PhotoResult(error: "设备不支持 Bayer RAW"))
+                return
+            }
+            settings = AVCapturePhotoSettings(rawPixelFormatType: rawType,
+                                              processedFormat: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+        case .proRAW, .none:
+            settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+            if photoOutput.isAppleProRAWSupported {
+                photoOutput.isAppleProRAWEnabled = (rawMode == .proRAW)
+            }
+        }
+        settings.photoQualityPrioritization = quality
+        settings.isHighResolutionPhotoEnabled = highResolution && rawMode == .none
+        if flashOn, device?.hasFlash == true {
+            settings.flashMode = .on
+        } else {
+            settings.flashMode = .off
+        }
+        var delegateRef: PhotoDelegate?
+        let delegate = PhotoDelegate { [weak self] result in
+            Task { @MainActor in
+                guard let self else { return }
+                self.activeDelegates.removeAll { $0 === delegateRef }
+                completion(result)
+            }
+        }
+        delegateRef = delegate
+        activeDelegates.append(delegate)
+        photoOutput.capturePhoto(with: settings, delegate: delegate)
+    }
+
+    private func ciImage(from data: Data) -> CIImage? {
+        CIImage(data: data, options: [.applyOrientationProperty: true])
+    }
+
+    // MARK: 单张（普通 / 快速 / 全景 / UP / 连拍）
+
+    private func captureSingle(quality: AVCapturePhotoOutput.QualityPrioritization,
+                               applyFrame: Bool,
+                               aspectOverride: AspectMode?,
+                               upscaleFactor: CGFloat?,
+                               allowProRAW: Bool,
+                               message: String) {
+        beginBusy()
+        let rawMode: RawMode = (allowProRAW && useProRAW && supportsProRAW) ? .proRAW : .none
+        capturePhotoData(quality: quality, rawMode: rawMode, highResolution: quality == .quality) { [weak self] result in
+            guard let self else { return }
+            if rawMode == .proRAW, let raw = result.rawData, result.processedData == nil {
+                // 纯 ProRAW DNG：不套滤镜直接存
+                self.saveAssets([[ (.photo, raw) ]], thumbnail: self.thumbnail(fromRawData: raw),
+                                message: "ProRAW DNG 已保存（原始数据，未套滤镜）") { [weak self] in
+                    self?.endBusy()
+                }
+                return
+            }
+            guard let data = result.processedData, let ci = self.ciImage(from: data) else {
+                self.statusText = result.error.map { "拍摄失败：\($0)" } ?? "拍摄失败"
+                self.endBusy()
+                return
+            }
+            self.processAndSave(ci: ci, metadata: result.metadata, applyFrame: applyFrame,
+                                aspectOverride: aspectOverride, upscaleFactor: upscaleFactor,
+                                alreadyProcessed: false, extraRawData: result.rawData,
+                                message: result.rawData != nil ? "ProRAW DNG + JPEG 已保存" : message) { [weak self] in
+                self?.endBusy()
+            }
+        }
+    }
+
+    // MARK: HQ 多帧
+
+    private func captureHQ() {
+        beginBusy()
+        statusText = "HQ 多帧拍摄中 0/4"
+        var frames: [CIImage] = []
+        var metadata: [String: Any] = [:]
+        func next() {
+            if frames.count >= 4 {
+                finish()
+                return
+            }
+            capturePhotoData(quality: .quality, rawMode: .none, highResolution: true) { [weak self] result in
+                guard let self else { return }
+                if let data = result.processedData, let ci = self.ciImage(from: data) {
+                    frames.append(ci)
+                    metadata = result.metadata
+                    self.statusText = "HQ 多帧拍摄中 \(frames.count)/4"
+                    next()
+                } else if frames.isEmpty {
+                    self.statusText = result.error.map { "HQ 拍摄失败：\($0)" } ?? "HQ 拍摄失败"
+                    self.endBusy()
+                } else {
+                    finish() // 用已拍到的帧合成
+                }
+            }
+        }
+        func finish() {
+            guard let merged = ImagePipeline.average(frames) else {
+                statusText = "HQ 合成失败"
+                endBusy()
+                return
+            }
+            let note = frames.count < 4 ? "HQ 多帧（\(frames.count) 张）已保存" : "HQ 多帧已保存"
+            processAndSave(ci: merged, metadata: metadata, applyFrame: true, aspectOverride: nil,
+                           upscaleFactor: nil, alreadyProcessed: false, extraRawData: nil,
+                           message: note) { [weak self] in self?.endBusy() }
+        }
+        next()
+    }
+
+    // MARK: HQ RAW
+
+    private func captureHQRaw() {
+        beginBusy()
+        let hasBayer = photoOutput.availableRawPhotoPixelFormatTypes.contains {
+            AVCapturePhotoOutput.isBayerRAWPixelFormat($0)
+        }
+        if !hasBayer {
+            statusText = "设备不支持 Bayer RAW，仅保存 JPEG"
+        }
+        capturePhotoData(quality: .quality, rawMode: hasBayer ? .bayerPlusJPEG : .none,
+                         highResolution: false) { [weak self] result in
+            guard let self else { return }
+            guard let data = result.processedData, let ci = self.ciImage(from: data) else {
+                self.statusText = result.error.map { "HQ RAW 拍摄失败：\($0)" } ?? "HQ RAW 拍摄失败"
+                self.endBusy()
+                return
+            }
+            let message = result.rawData != nil ? "HQ RAW：DNG + JPEG 已保存"
+                : "设备不支持 Bayer RAW，仅保存 JPEG"
+            self.processAndSave(ci: ci, metadata: result.metadata, applyFrame: true, aspectOverride: nil,
+                                upscaleFactor: nil, alreadyProcessed: false,
+                                extraRawData: result.rawData, message: message) { [weak self] in
+                self?.endBusy()
+            }
+        }
+    }
+
+    // MARK: 双曝光
+
+    private func captureDoubleExp() {
+        beginBusy()
+        capturePhotoData(quality: .quality, rawMode: .none, highResolution: true) { [weak self] result in
+            guard let self else { return }
+            guard let data = result.processedData, let ci = self.ciImage(from: data) else {
+                self.statusText = result.error.map { "双曝光拍摄失败：\($0)" } ?? "双曝光拍摄失败"
+                self.endBusy()
+                return
+            }
+            let processed = ImagePipeline.apply(
+                ImagePipeline.crop(ci, ratio: self.aspect.ratio),
+                preset: self.preset, lut: self.lut, intensity: self.lutIntensity)
+            if let first = self.doubleExpFirst {
+                self.doubleExpFirst = nil
+                self.doubleExpStage = 0
+                let blended = ImagePipeline.average([first, processed]) ?? processed
+                self.processAndSave(ci: blended, metadata: result.metadata, applyFrame: true,
+                                    aspectOverride: nil, upscaleFactor: nil, alreadyProcessed: true,
+                                    extraRawData: nil, message: "双曝光已保存") { [weak self] in
+                    self?.endBusy()
+                }
+            } else {
+                self.doubleExpFirst = processed
+                self.doubleExpStage = 1
+                self.statusText = "双曝光第一张已暂存，再拍一张完成混合"
+                self.endBusy()
+            }
+        }
+    }
+
+    // MARK: Night ART（视频帧 3 秒取亮累积，累积在 videoQueue 的 delegate 里）
+
+    private func captureNight() {
+        guard previewImage != nil else { statusText = "相机未就绪"; return }
+        beginBusy()
+        nightLock.lock()
+        nightActive = true
+        nightImage = nil
+        nightStart = CACurrentMediaTime()
+        nightAspectRatio = aspect.ratio
+        lastNightProgress = -1
+        nightLock.unlock()
+        statusText = "Night ART 累积中 0%"
+    }
+
+    private func finishNight(image: CIImage?) {
+        guard let image else {
+            statusText = "Night ART 失败：未采集到帧"
+            endBusy()
+            return
+        }
+        processAndSave(ci: image, metadata: [:], applyFrame: true, aspectOverride: nil,
+                       upscaleFactor: nil, alreadyProcessed: false, extraRawData: nil,
+                       message: "Night ART 已保存") { [weak self] in self?.endBusy() }
+    }
+
+    // MARK: Live Art（照片 + 3 秒视频，content identifier 配对）
+
+    private func captureLive() {
+        guard !movieOutput.isRecording else { statusText = "Live Art 录制中…"; return }
+        beginBusy()
+        let assetID = UUID().uuidString
+        liveAssetID = assetID
+        livePhotoData = nil
+        livePhotoMetadata = [:]
+        liveMovieURL = nil
+        liveMovieFailed = false
+        livePhotoFinished = false
+        statusText = "Live Art 录制中…"
+
+        // 视频侧 content identifier 元数据（与照片 MakerApple 17 配对）
+        let idItem = AVMutableMetadataItem()
+        idItem.keySpace = .quickTimeMetadata
+        idItem.key = AVMetadataKey.quickTimeMetadataKeyContentIdentifier.rawValue as NSString
+        idItem.value = assetID as NSString
+        idItem.dataType = kCMMetadataBaseDataType_UTF8 as String
+        let stillItem = AVMutableMetadataItem()
+        stillItem.keySpace = .quickTimeMetadata
+        stillItem.key = "com.apple.quicktime.still-image-time" as NSString
+        stillItem.value = NSNumber(value: 0)
+        stillItem.dataType = kCMMetadataBaseDataType_SInt8 as String
+        movieOutput.metadata = [idItem, stillItem]
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hasslekam-live-\(assetID).mov")
+        try? FileManager.default.removeItem(at: url)
+        let delegate = MovieDelegate { [weak self] fileURL, error in
+            Task { @MainActor in self?.liveMovieFinished(url: fileURL, error: error) }
+        }
+        movieDelegate = delegate
+        movieOutput.startRecording(to: url, recordingDelegate: delegate)
+
+        capturePhotoData(quality: .quality, rawMode: .none, highResolution: false) { [weak self] result in
+            guard let self, self.liveAssetID == assetID else { return }
+            self.livePhotoData = result.processedData
+            self.livePhotoMetadata = result.metadata
+            self.livePhotoFinished = true
+            self.tryFinishLive()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.liveAssetID == assetID, self.movieOutput.isRecording else { return }
+                self.movieOutput.stopRecording()
+            }
+        }
+    }
+
+    private func liveMovieFinished(url: URL, error: Error?) {
+        movieDelegate = nil
+        if error != nil || !FileManager.default.fileExists(atPath: url.path) {
+            liveMovieFailed = true
+            liveMovieURL = nil
+        } else {
+            liveMovieURL = url
+        }
+        tryFinishLive()
+    }
+
+    private func tryFinishLive() {
+        guard let assetID = liveAssetID, livePhotoFinished,
+              liveMovieURL != nil || liveMovieFailed else { return }
+        let photoData = livePhotoData
+        let metadata = livePhotoMetadata
+        let movieURL = liveMovieURL
+        liveAssetID = nil
+        livePhotoData = nil
+        liveMovieURL = nil
+        livePhotoFinished = false
+        liveMovieFailed = false
+
+        guard let photoData, let ci = ciImage(from: photoData) else {
+            if let movieURL {
+                saveVideoFile(movieURL, message: "Live Art 照片失败，仅保存视频") { [weak self] in
+                    try? FileManager.default.removeItem(at: movieURL)
+                    self?.endBusy()
+                }
+            } else {
+                statusText = "Live Art 拍摄失败"
+                endBusy()
+            }
+            return
+        }
+        // 照片套滤镜裁切（不加相框，避免与视频不一致），嵌入配对标识后与视频存为 Live Photo
+        let preset = preset, lut = lut, intensity = lutIntensity, ratio = aspect.ratio
+        let quality = jpegQuality
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var img = ImagePipeline.crop(ci, ratio: ratio)
+            img = ImagePipeline.apply(img, preset: preset, lut: lut, intensity: intensity)
+            guard let cg = ImagePipeline.context.createCGImage(img, from: img.extent) else {
+                Task { @MainActor in
+                    self?.statusText = "Live Art 处理失败"
+                    if let movieURL { try? FileManager.default.removeItem(at: movieURL) }
+                    self?.endBusy()
+                }
+                return
+            }
+            let ui = UIImage(cgImage: cg)
+            let jpeg = ui.jpegData(compressionQuality: quality) ?? Data()
+            let final = Self.embedMetadata(data: jpeg, sourceMetadata: metadata,
+                                           makerAppleID: assetID,
+                                           pixelSize: CGSize(width: cg.width, height: cg.height)) ?? jpeg
+            let thumb = Self.makeThumbnail(ui)
+            Task { @MainActor in
+                guard let self else { return }
+                self.lastThumbnail = thumb
+                if let movieURL {
+                    self.saveLivePhoto(photoData: final, movieURL: movieURL) { [weak self] in
+                        try? FileManager.default.removeItem(at: movieURL)
+                        self?.endBusy()
+                    }
+                } else {
+                    self.saveAssets([[ (.photo, final) ]], thumbnail: thumb,
+                                    message: "Live Art 视频失败，仅保存照片") { [weak self] in
+                        self?.endBusy()
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 处理与保存
+
+    private func processAndSave(ci: CIImage, metadata: [String: Any], applyFrame: Bool,
+                                aspectOverride: AspectMode?, upscaleFactor: CGFloat?,
+                                alreadyProcessed: Bool, extraRawData: Data?,
+                                message: String,
+                                completion: @escaping @MainActor () -> Void) {
+        let preset = preset, lut = lut, intensity = lutIntensity
+        let aspect = aspectOverride ?? aspect
+        let frameStyle = frameStyle
+        let isoV = iso, shutter = shutterSeconds, focal = lensLabel
+        let useHEIF = useHEIF, quality = jpegQuality
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var img = ci
+            if !alreadyProcessed {
+                img = ImagePipeline.crop(img, ratio: aspect.ratio)
+                img = ImagePipeline.apply(img, preset: preset, lut: lut, intensity: intensity)
+            }
+            if let upscaleFactor {
+                img = ImagePipeline.upscale(img, scale: upscaleFactor)
+            }
+            guard let cg = ImagePipeline.context.createCGImage(img, from: img.extent) else {
+                Task { @MainActor in
+                    self?.statusText = "图像处理失败"
+                    completion()
+                }
+                return
+            }
+            var ui = UIImage(cgImage: cg)
+            if applyFrame, frameStyle != .none {
+                ui = FrameRenderer.render(photo: ui, style: frameStyle, aspectLabel: aspect.rawValue,
+                                          presetName: lut?.name ?? preset.name,
+                                          iso: isoV, shutter: shutter, focal: focal)
+            }
+            var finalMessage = message
+            var encoded: Data?
+            if useHEIF {
+                encoded = Self.heifData(from: ui, quality: quality)
+                if encoded == nil {
+                    finalMessage += "（HEIF 编码失败，已存 JPEG）"
+                }
+            }
+            if encoded == nil {
+                encoded = ui.jpegData(compressionQuality: quality)
+            }
+            guard let data = encoded else {
+                Task { @MainActor in
+                    self?.statusText = "图像编码失败"
+                    completion()
+                }
+                return
+            }
+            let pixelSize = CGSize(width: ui.size.width * ui.scale, height: ui.size.height * ui.scale)
+            let finalData = Self.embedMetadata(data: data, sourceMetadata: metadata,
+                                               makerAppleID: nil, pixelSize: pixelSize) ?? data
+            let thumb = Self.makeThumbnail(ui)
+            Task { @MainActor in
+                guard let self else { completion(); return }
+                var assets: [[(PHAssetResourceType, Data)]] = [[(.photo, finalData)]]
+                if let extraRawData {
+                    assets.append([(.photo, extraRawData)])
+                }
+                self.saveAssets(assets, thumbnail: thumb, message: finalMessage, completion: completion)
+            }
+        }
+    }
+
+    private static func heifData(from image: UIImage, quality: Double) -> Data? {
+        guard let ci = CIImage(image: image),
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let key = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+        return ImagePipeline.context.heifRepresentation(
+            of: ci, format: .RGBA8, colorSpace: colorSpace,
+            options: [key: NSNumber(value: quality)])
+    }
+
+    private static func makeThumbnail(_ image: UIImage) -> UIImage {
+        let targetWidth: CGFloat = 240
+        guard image.size.width > targetWidth else { return image }
+        let scale = targetWidth / image.size.width
+        let size = CGSize(width: targetWidth, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
+    private func thumbnail(fromRawData data: Data) -> UIImage? {
+        if let previewImage { return Self.makeThumbnail(previewImage) }
+        guard let ci = CIImage(data: data), ci.extent.width > 0 else { return nil }
+        let scale = 400 / ci.extent.width
+        let scaled = ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        guard let cg = ImagePipeline.context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    /// 每个内层数组 = 一个相册资产（可含多个 resource）。
+    private func saveAssets(_ assets: [[(PHAssetResourceType, Data)]],
+                            thumbnail: UIImage?, message: String,
+                            completion: @escaping @MainActor () -> Void) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+            guard status == .authorized || status == .limited else {
+                Task { @MainActor in
+                    self?.statusText = "未获得相册权限"
+                    completion()
+                }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges {
+                for resources in assets {
+                    let req = PHAssetCreationRequest.forAsset()
+                    for (type, data) in resources {
+                        req.addResource(with: type, data: data, options: nil)
+                    }
+                }
+            } completionHandler: { ok, _ in
+                Task { @MainActor in
+                    if ok, let thumbnail { self?.lastThumbnail = thumbnail }
+                    self?.statusText = ok ? message : "保存失败"
+                    completion()
+                }
+            }
+        }
+    }
+
+    private func saveLivePhoto(photoData: Data, movieURL: URL,
+                               completion: @escaping @MainActor () -> Void) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+            guard status == .authorized || status == .limited else {
+                Task { @MainActor in
+                    self?.statusText = "未获得相册权限"
+                    completion()
+                }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges {
+                let req = PHAssetCreationRequest.forAsset()
+                req.addResource(with: .photo, data: photoData, options: nil)
+                req.addResource(with: .pairedVideo, fileURL: movieURL, options: nil)
+            } completionHandler: { ok, _ in
+                if ok {
+                    Task { @MainActor in
+                        self?.statusText = "Live Photo 已保存"
+                        completion()
+                    }
+                } else {
+                    // 配对失败：照片与视频分别保存
+                    PHPhotoLibrary.shared().performChanges {
+                        let photoReq = PHAssetCreationRequest.forAsset()
+                        photoReq.addResource(with: .photo, data: photoData, options: nil)
+                        let videoReq = PHAssetCreationRequest.forAsset()
+                        videoReq.addResource(with: .video, fileURL: movieURL, options: nil)
+                    } completionHandler: { ok2, _ in
+                        Task { @MainActor in
+                            self?.statusText = ok2 ? "Live Photo 配对失败，已分别保存照片和视频" : "保存失败"
+                            completion()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func saveVideoFile(_ url: URL, message: String,
+                               completion: @escaping @MainActor () -> Void) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+            guard status == .authorized || status == .limited else {
+                Task { @MainActor in
+                    self?.statusText = "未获得相册权限"
+                    completion()
+                }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges {
+                let req = PHAssetCreationRequest.forAsset()
+                req.addResource(with: .video, fileURL: url, options: nil)
+            } completionHandler: { ok, _ in
+                Task { @MainActor in
+                    self?.statusText = ok ? message : "保存失败"
+                    completion()
+                }
+            }
+        }
+    }
+
+    /// 把源照片的 EXIF/TIFF 嵌入成片；方向已烘焙进像素，统一写 1；尺寸按成片修正。
+    private static func embedMetadata(data: Data, sourceMetadata: [String: Any],
+                                      makerAppleID: String?, pixelSize: CGSize) -> Data? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(src) else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, type, 1, nil) else { return nil }
+        var props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]) ?? [:]
+        if var exif = sourceMetadata[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+            exif[kCGImagePropertyExifPixelXDimension as String] = Int(pixelSize.width)
+            exif[kCGImagePropertyExifPixelYDimension as String] = Int(pixelSize.height)
+            props[kCGImagePropertyExifDictionary as String] = exif
+        }
+        if var tiff = sourceMetadata[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
+            tiff[kCGImagePropertyTIFFOrientation as String] = 1
+            props[kCGImagePropertyTIFFDictionary as String] = tiff
+        }
+        props[kCGImagePropertyOrientation as String] = 1
+        if let makerAppleID {
+            props[kCGImagePropertyMakerAppleDictionary as String] = ["17": makerAppleID]
+        }
+        CGImageDestinationAddImageFromSource(dest, src, 0, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
+    }
+
+    // MARK: - 预览辅助（斑马纹 / 峰值对焦 / 直方图）
+
+    private func colorizedMask(_ mask: CIImage, red: Double, green: Double, blue: Double,
+                               alpha: Double) -> CIImage {
+        let matrix = CIFilter(name: "CIColorMatrix")!
+        matrix.setValue(mask, forKey: kCIInputImageKey)
+        matrix.setValue(CIVector(x: red, y: 0, z: 0, w: 0), forKey: "inputRVector")
+        matrix.setValue(CIVector(x: green, y: 0, z: 0, w: 0), forKey: "inputGVector")
+        matrix.setValue(CIVector(x: blue, y: 0, z: 0, w: 0), forKey: "inputBVector")
+        matrix.setValue(CIVector(x: alpha, y: 0, z: 0, w: 0), forKey: "inputAVector")
+        return matrix.outputImage ?? mask
+    }
+
+    private func compositeOver(_ overlay: CIImage, base: CIImage) -> CIImage {
+        let over = CIFilter(name: "CISourceOverCompositing")!
+        over.setValue(overlay.cropped(to: base.extent), forKey: kCIInputImageKey)
+        over.setValue(base, forKey: "inputBackgroundImage")
+        return (over.outputImage ?? base).cropped(to: base.extent)
+    }
+
+    private func applyZebra(to image: CIImage) -> CIImage {
+        let threshold = CIFilter(name: "CIColorThreshold")!
+        threshold.setValue(image, forKey: kCIInputImageKey)
+        threshold.setValue(0.95, forKey: "inputThreshold")
+        guard let mask = threshold.outputImage else { return image }
+        return compositeOver(colorizedMask(mask, red: 1, green: 0.1, blue: 0.1, alpha: 0.55), base: image)
+    }
+
+    private func applyPeaking(to image: CIImage) -> CIImage {
+        let edges = CIFilter(name: "CIEdges")!
+        edges.setValue(image, forKey: kCIInputImageKey)
+        edges.setValue(2.0, forKey: kCIInputIntensityKey)
+        guard let edgeImage = edges.outputImage else { return image }
+        let threshold = CIFilter(name: "CIColorThreshold")!
+        threshold.setValue(edgeImage, forKey: kCIInputImageKey)
+        threshold.setValue(0.12, forKey: "inputThreshold")
+        guard let mask = threshold.outputImage else { return image }
+        return compositeOver(colorizedMask(mask, red: 0.2, green: 1, blue: 0.2, alpha: 0.9), base: image)
+    }
+
+    private func computeHistogram(_ image: CIImage) -> [Float] {
+        let width = 96, height = 64
+        guard image.extent.width > 0 else { return Array(repeating: 0, count: 64) }
+        let scale = CGFloat(width) / image.extent.width
+        let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        guard let cg = ImagePipeline.context.createCGImage(scaled, from: scaled.extent),
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
+            return Array(repeating: 0, count: 64)
+        }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let ctx = CGContext(data: &pixels, width: width, height: height,
+                                  bitsPerComponent: 8, bytesPerRow: width * 4,
+                                  space: colorSpace,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return Array(repeating: 0, count: 64)
+        }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var bins = [Float](repeating: 0, count: 64)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let lum = 0.2126 * Float(pixels[i]) + 0.7152 * Float(pixels[i + 1]) + 0.0722 * Float(pixels[i + 2])
+            bins[min(63, Int(lum) * 64 / 256)] += 1
+        }
+        let peak = bins.max() ?? 1
+        guard peak > 0 else { return bins }
+        return bins.map { $0 / peak }
+    }
+}
+
+// MARK: - 预览帧 / Night ART 累积
+
+extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
+    nonisolated func captureOutput(_ output: AVCaptureOutput,
+                                   didOutput sampleBuffer: CMSampleBuffer,
+                                   from connection: AVCaptureConnection) {
+        let now = CACurrentMediaTime()
+        guard now - lastFrameTime > 1.0 / 24.0 else { return }
+        lastFrameTime = now
+        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+
+        // Night ART：3 秒内逐帧取亮累积（每帧压平，避免滤镜链无限变长）
+        nightLock.lock()
+        let accumulating = nightActive
+        let start = nightStart
+        let ratio = nightAspectRatio
+        nightLock.unlock()
+        if accumulating {
+            var frame = ImagePipeline.crop(CIImage(cvPixelBuffer: pb), ratio: ratio)
+            if frame.extent.width > 1280 {
+                let s = 1280 / frame.extent.width
+                frame = frame.transformed(by: CGAffineTransform(scaleX: s, y: s))
+            }
+            nightLock.lock()
+            let merged = nightImage.map { ImagePipeline.lighten($0, frame) } ?? frame
+            nightLock.unlock()
+            var flattened: CIImage?
+            if let cg = ImagePipeline.context.createCGImage(merged, from: merged.extent) {
+                flattened = CIImage(cgImage: cg)
+            }
+            let elapsed = now - start
+            nightLock.lock()
+            if nightActive {
+                if let flattened { nightImage = flattened }
+                if elapsed >= 3.0 {
+                    nightActive = false
+                    let final = nightImage
+                    nightImage = nil
+                    nightLock.unlock()
+                    Task { @MainActor [weak self] in self?.finishNight(image: final) }
+                } else {
+                    let percent = Int(elapsed / 3.0 * 100)
+                    let showProgress = percent / 10 != lastNightProgress
+                    if showProgress { lastNightProgress = percent / 10 }
+                    nightLock.unlock()
+                    if showProgress {
+                        Task { @MainActor [weak self] in
+                            self?.statusText = "Night ART 累积中 \(percent)%"
+                        }
+                    }
+                }
+            } else {
+                nightLock.unlock()
+            }
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var img = ImagePipeline.crop(CIImage(cvPixelBuffer: pb), ratio: self.aspect.ratio)
+            if img.extent.width > 1080 {
+                let s = 1080 / img.extent.width
+                img = img.transformed(by: CGAffineTransform(scaleX: s, y: s))
+            }
+            img = ImagePipeline.apply(img, preset: self.preset, lut: self.lut, intensity: self.lutIntensity)
+            // 直方图 + 自动曝光读数每 0.5 秒刷新
+            let t = CACurrentMediaTime()
+            if t - self.lastHistogramTime > 0.5 {
+                self.lastHistogramTime = t
+                self.histogram = self.computeHistogram(img)
+                if !self.manualExposure, let dev = self.device {
+                    self.iso = dev.iso
+                    self.shutterSeconds = CMTimeGetSeconds(dev.exposureDuration)
+                }
+            }
+            if self.showZebra { img = self.applyZebra(to: img) }
+            if self.showPeaking { img = self.applyPeaking(to: img) }
+            if let cg = ImagePipeline.context.createCGImage(img, from: img.extent) {
+                self.previewImage = UIImage(cgImage: cg)
+            }
+        }
+    }
+}
+
+// MARK: - 拍摄 / 录制 delegate（结果在 didFinishCaptureFor 统一交付）
+
+private final class PhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate {
+    private var processedData: Data?
+    private var rawData: Data?
+    private var metadata: [String: Any] = [:]
+    private var errorText: String?
+    private let completion: (CameraManager.PhotoResult) -> Void
+
+    init(completion: @escaping (CameraManager.PhotoResult) -> Void) {
+        self.completion = completion
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput,
+                     didFinishProcessingPhoto photo: AVCapturePhoto,
+                     error: Error?) {
+        if let error {
+            errorText = error.localizedDescription
+            return
+        }
+        guard let data = photo.fileDataRepresentation() else { return }
+        if photo.isRawPhoto {
+            rawData = data
+        } else {
+            processedData = data
+            metadata = photo.metadata
+        }
+        if metadata.isEmpty { metadata = photo.metadata }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput,
+                     didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
+                     error: Error?) {
+        if let error, processedData == nil, rawData == nil {
+            errorText = error.localizedDescription
+        }
+        completion(CameraManager.PhotoResult(processedData: processedData, rawData: rawData,
+                                             metadata: metadata, error: errorText))
+    }
+}
+
+private final class MovieDelegate: NSObject, AVCaptureFileOutputRecordingDelegate {
+    private let completion: (URL, Error?) -> Void
+    init(completion: @escaping (URL, Error?) -> Void) { self.completion = completion }
+
+    func fileOutput(_ output: AVCaptureFileOutput,
+                    didFinishRecordingTo outputFileURL: URL,
+                    from connections: [AVCaptureConnection],
+                    error: Error?) {
+        completion(outputFileURL, error)
+    }
+}
