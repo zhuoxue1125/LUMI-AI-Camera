@@ -27,7 +27,7 @@ final class CameraManager: NSObject, ObservableObject {
     private let photoOutput = AVCapturePhotoOutput()
     private var device: AVCaptureDevice?
     private var currentType: AVCaptureDevice.DeviceType = .builtInWideAngleCamera
-    private var lastFrameTime: CFTimeInterval = 0
+    nonisolated(unsafe) private var lastFrameTime: CFTimeInterval = 0
     private var captureDelegate: PhotoDelegate?
 
     func start() {
