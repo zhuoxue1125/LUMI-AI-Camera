@@ -112,7 +112,7 @@ struct ContentView: View {
 
     private var lensRow: some View {
         HStack(spacing: 10) {
-            ForEach(camera.availableLenses, id: \.label) { lens in
+            ForEach(Array(camera.availableLenses.enumerated()), id: \.offset) { _, lens in
                 Button(lens.label) { camera.switchLens(type: lens.type, label: lens.label) }
                     .font(.caption.bold())
                     .padding(.horizontal, 10).padding(.vertical, 5)

@@ -164,7 +164,7 @@ final class CameraManager: NSObject, ObservableObject {
         }
         let preset = preset, lut = lut, aspect = aspect, useFrame = useFrame
         let isoV = iso, shutter = shutterSeconds
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
             var img = ImagePipeline.apply(ci, preset: preset, lut: lut)
             img = ImagePipeline.crop(img, ratio: aspect.ratio)
             guard let cg = ImagePipeline.context.createCGImage(img, from: img.extent) else { return }
