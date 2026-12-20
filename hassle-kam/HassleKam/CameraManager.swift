@@ -25,6 +25,9 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var countdown = 0
     @Published var doubleExpStage = 0
     @Published var lastThumbnail: UIImage?
+    /// 显影动画用成片图 + 触发计数（保存成功后递增）
+    @Published var developImage: UIImage?
+    @Published var developToken = 0
     @Published var supportsProRAW = false
     @Published var intervalRemaining = 0
 
@@ -47,6 +50,8 @@ final class CameraManager: NSObject, ObservableObject {
     var useHEIF = false
     var jpegQuality: Double = 0.95
     var manualFocus: Float? // nil = 自动对焦
+    /// 人像虚化（Vision 人物分割，成片时应用）
+    var portraitBlur = false
 
     // MARK: 内部
     private let session = AVCaptureSession()
@@ -778,6 +783,8 @@ final class CameraManager: NSObject, ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.lastThumbnail = thumb
+                self.developImage = thumb
+                self.developToken += 1
                 if let movieURL {
                     self.saveLivePhoto(photoData: final, movieURL: movieURL) { [weak self] in
                         try? FileManager.default.removeItem(at: movieURL)
@@ -806,6 +813,7 @@ final class CameraManager: NSObject, ObservableObject {
         let frameStyle = frameStyle
         let isoV = iso, shutter = shutterSeconds, focal = lensLabel
         let useHEIF = useHEIF, quality = jpegQuality
+        let portraitBlur = portraitBlur
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var img = ci
             if !alreadyProcessed {
@@ -813,8 +821,11 @@ final class CameraManager: NSObject, ObservableObject {
                 img = ImagePipeline.apply(img, preset: preset, lut: lut, intensity: intensity,
                                           grain: grain, postAdjust: postAdjust)
             }
+            if portraitBlur {
+                img = ImagePipeline.portraitBlur(img)
+            }
             if let upscaleFactor {
-                img = ImagePipeline.upscale(img, scale: upscaleFactor)
+                img = ImagePipeline.superResolve(img, scale: upscaleFactor)
             }
             guard let cg = ImagePipeline.context.createCGImage(img, from: img.extent) else {
                 Task { @MainActor in
@@ -873,7 +884,7 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     private static func makeThumbnail(_ image: UIImage) -> UIImage {
-        let targetWidth: CGFloat = 240
+        let targetWidth: CGFloat = 720
         guard image.size.width > targetWidth else { return image }
         let scale = targetWidth / image.size.width
         let size = CGSize(width: targetWidth, height: image.size.height * scale)
@@ -914,7 +925,11 @@ final class CameraManager: NSObject, ObservableObject {
                 }
             } completionHandler: { ok, _ in
                 Task { @MainActor in
-                    if ok, let thumbnail { self?.lastThumbnail = thumbnail }
+                    if ok, let thumbnail {
+                        self?.lastThumbnail = thumbnail
+                        self?.developImage = thumbnail
+                        self?.developToken += 1
+                    }
                     self?.statusText = ok ? message : "保存失败"
                     completion()
                 }

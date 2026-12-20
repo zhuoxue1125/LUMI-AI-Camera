@@ -1,5 +1,6 @@
 import Foundation
 import CoreImage
+import Vision
 import UIKit
 
 // MARK: - 画幅 / 机身主题 / 拍摄模式 / 相框
@@ -329,6 +330,32 @@ enum FrameStyle: String, CaseIterable, Identifiable {
 
 // MARK: - 胶片预设
 
+extension FilmPreset {
+    /// 系列预设对应的真实 bin LUT（原版 assets/kodak_luts，80 条全内嵌）
+    var binLUTId: String? {
+        let map: [String: String] = [
+            "xcam_k_gold200": "gold200", "xcam_k_ektar100": "ektar100",
+            "xcam_k_kodachrome64": "kodachrome64", "xcam_k_vision50d": "vision50d",
+            "xcam_k_vision250d": "vision250d", "xcam_k_vision500t": "vision500t",
+            "xcam_k_vision200t": "vision200t", "xcam_k_cinestill50d": "cinestill50d",
+            "xcam_k_trix400": "trix400", "xcam_k_tmax100": "tmax100",
+            "xcam_k_ultramax400": "ultramax400", "xcam_k_aerochrome": "aerochrome",
+            "xcam_l_classic": "leica_classic", "xcam_l_modern": "leica_modern",
+            "xcam_l_vivid": "leica_vivid", "xcam_l_cyan": "leica_cyan",
+            "xcam_l_bwtrue": "leica_bw_true", "xcam_l_m": "leica_m",
+            "xcam_l_m10r": "leica_m10r", "xcam_l_q2": "leica_q2",
+            "xcam_l_cine": "leica_cine", "xcam_l_pure": "leica_pure",
+            "xcam_h_classic": "hasselblad_classic", "xcam_h_vivid": "hasselblad_vivid",
+            "xcam_a_gold": "afp_gold", "xcam_a_crimson": "afp_crimson",
+            "xcam_a_orange": "afp_orange", "xcam_a_aged": "afp_aged",
+            "xcam_a_blackpurple": "afp_blackpurple", "xcam_a_silicon": "afp_silicon",
+            "xcam_a_redgreen": "afp_redgreen_skin",
+            "portra400": "portra400", "ektar100": "ektar100", "trix400": "trix400",
+        ]
+        return map[id]
+    }
+}
+
 struct FilmPreset: Identifiable, Equatable, Codable {
     var id: String
     var name: String
@@ -583,6 +610,53 @@ enum ImagePipeline {
         f.setValue(scale, forKey: "inputScale")
         f.setValue(1.0, forKey: "inputAspectRatio")
         return f.outputImage ?? image
+    }
+
+    /// UP 超分增强：Lanczos 2× + 反锐化 + 细节对比（原版 ncnn sr 模型无法在
+    /// 本构建通道转 CoreML 内嵌，此为系统管线近似，不生成新细节）。
+    static func superResolve(_ image: CIImage, scale: CGFloat = 2) -> CIImage {
+        var img = upscale(image, scale: scale)
+        let sharp = CIFilter(name: "CIUnsharpMask")!
+        sharp.setValue(img, forKey: kCIInputImageKey)
+        sharp.setValue(2.2, forKey: kCIInputRadiusKey)
+        sharp.setValue(0.65, forKey: kCIInputIntensityKey)
+        img = (sharp.outputImage ?? img).cropped(to: img.extent)
+        let controls = CIFilter(name: "CIColorControls")!
+        controls.setValue(img, forKey: kCIInputImageKey)
+        controls.setValue(1.04, forKey: kCIInputContrastKey)
+        controls.setValue(1.02, forKey: kCIInputSaturationKey)
+        return (controls.outputImage ?? img).cropped(to: img.extent)
+    }
+
+    /// 人像虚化：Vision 人物分割（替代原版 onnx depth/matte 75MB 模型，
+    /// 系统神经引擎推理）+ 背景高斯虚化。无人像时原样返回。
+    static func portraitBlur(_ image: CIImage, radius: Double = 14) -> CIImage {
+        let request = VNGeneratePersonSegmentationRequest()
+        request.qualityLevel = .accurate
+        request.outputPixelFormat = kCVPixelFormatType_OneComponent8
+        let handler = VNImageRequestHandler(ciImage: image, options: [:])
+        guard (try? handler.perform([request])) != nil,
+              let maskBuffer = request.results?.first?.pixelBuffer else { return image }
+        var mask = CIImage(cvPixelBuffer: maskBuffer)
+        // mask 缩放到原图尺寸
+        let sx = image.extent.width / mask.extent.width
+        let sy = image.extent.height / mask.extent.height
+        mask = mask.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+        // 羽化边缘
+        let feather = CIFilter(name: "CIGaussianBlur")!
+        feather.setValue(mask, forKey: kCIInputImageKey)
+        feather.setValue(3.0, forKey: kCIInputRadiusKey)
+        mask = (feather.outputImage ?? mask).cropped(to: image.extent)
+        // 背景虚化
+        let blur = CIFilter(name: "CIGaussianBlur")!
+        blur.setValue(image, forKey: kCIInputImageKey)
+        blur.setValue(radius, forKey: kCIInputRadiusKey)
+        let blurred = (blur.outputImage ?? image).cropped(to: image.extent)
+        let blend = CIFilter(name: "CIBlendWithMask")!
+        blend.setValue(image, forKey: kCIInputImageKey)
+        blend.setValue(blurred, forKey: "inputBackgroundImage")
+        blend.setValue(mask, forKey: "inputMaskImage")
+        return (blend.outputImage ?? image).cropped(to: image.extent)
     }
 }
 

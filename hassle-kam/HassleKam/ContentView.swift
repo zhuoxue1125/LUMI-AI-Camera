@@ -774,6 +774,12 @@ struct ContentView: View {
     @AppStorage("hk.proRAW") private var useProRAWStored = false
     @AppStorage("hk.heif") private var useHEIFStored = true
     @AppStorage("hk.jpegQuality") private var jpegQualityStored = 0.92
+    @AppStorage("xcam.developAnim") private var developAnim = true
+    @AppStorage("xcam.portraitBlur") private var portraitBlurStored = false
+    @State private var developProgress: Double = 1
+    @State private var showDevelop = false
+    @State private var developSnapshot: UIImage? = nil
+    @State private var developMode: XCamMode = .kodak
 
     @State private var showPro = false
     @State private var showSettings = false
@@ -825,6 +831,10 @@ struct ContentView: View {
             let id = String(settings.lutChoice.dropFirst("imported:".count))
             if let lut = luts.first(where: { $0.id == id }) { return lut.name }
         }
+        if settings.lutChoice.hasPrefix("bin:") {
+            let id = String(settings.lutChoice.dropFirst("bin:".count))
+            if let e = BinLUTs.entry(id) { return e.name }
+        }
         return camera.preset.name
     }
 
@@ -857,6 +867,13 @@ struct ContentView: View {
         .onChange(of: volumeMonitor.triggerCount) { _ in
             if volumeShutter && phase == .camera { doCapture() }
         }
+        .onChange(of: camera.developToken) { _ in
+            guard developAnim, phase == .camera, let img = camera.developImage else { return }
+            developSnapshot = img
+            developMode = xcamMode
+            developProgress = 0
+            withAnimation(.easeOut(duration: 0.25)) { showDevelop = true }
+        }
         .onChange(of: showLevel) { on in
             if on && phase == .camera { level.start() } else { level.stop() }
         }
@@ -878,6 +895,7 @@ struct ContentView: View {
         camera.useProRAW = useProRAWStored
         camera.useHEIF = useHEIFStored
         camera.jpegQuality = jpegQualityStored
+        camera.portraitBlur = portraitBlurStored
         applySettingsToCamera()
         // 相机设备异步就绪，EV 稍后再补一次
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { camera.applyExposure() }
@@ -899,6 +917,11 @@ struct ContentView: View {
                 camera.lut = lut
                 camera.preset = xcamMode.companionPreset
                 camera.postAdjustLUT = true
+            } else if settings.lutChoice.hasPrefix("bin:"),
+                      let cube = BinLUTs.cube(String(settings.lutChoice.dropFirst("bin:".count))) {
+                camera.lut = cube
+                camera.preset = xcamMode.companionPreset
+                camera.postAdjustLUT = false
             } else if settings.lutChoice.hasPrefix("imported:") {
                 let id = String(settings.lutChoice.dropFirst("imported:".count))
                 if let lut = luts.first(where: { $0.id == id }) {
@@ -966,7 +989,8 @@ struct ContentView: View {
     private func selectPreset(_ preset: FilmPreset) {
         logOn = false
         updateSettings {
-            $0.lutChoice = "none"
+            // 有真实 bin LUT 的系列预设直接用原版 LUT 数据
+            $0.lutChoice = preset.binLUTId.map { "bin:\($0)" } ?? "none"
             $0.presetId = preset.id
         }
         UISelectionFeedbackGenerator().selectionChanged()
@@ -974,6 +998,11 @@ struct ContentView: View {
     private func selectLUT(_ lut: CubeLUT) {
         logOn = false
         updateSettings { $0.lutChoice = "imported:\(lut.id)" }
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+    private func selectBinLUT(_ entry: BinLUTs.Entry) {
+        logOn = false
+        updateSettings { $0.lutChoice = "bin:\(entry.id)"; $0.presetId = "" }
         UISelectionFeedbackGenerator().selectionChanged()
     }
     private func selectBuiltinLUT(_ mode: XCamMode) {
@@ -1007,6 +1036,10 @@ struct ContentView: View {
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
         ShutterSound.shared.play(mode: xcamMode)
         camera.capture(timerSeconds: timerSeconds)
+    }
+
+    private func finishDevelop() {
+        withAnimation(.easeInOut(duration: 0.3)) { showDevelop = false }
     }
 
     private func replaySplash() {
@@ -1155,8 +1188,26 @@ struct ContentView: View {
                 bottomDeck
             }
             if showPro { proPanel.transition(.move(edge: .bottom)) }
+            if showDevelop, let img = developSnapshot {
+                DevelopingCard(image: img, mode: developMode, progress: developProgress)
+                    .padding(.horizontal, 34)
+                    .padding(.bottom, 210)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .onTapGesture { finishDevelop() }
+            }
         }
         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: showPro)
+        .onReceive(Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()) { _ in
+            guard showDevelop else { return }
+            if developProgress < 1 {
+                developProgress = min(1, developProgress + (1.0 / 30.0) / 2.8)
+                if developProgress >= 1 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        if developProgress >= 1 { finishDevelop() }
+                    }
+                }
+            }
+        }
     }
 
     // Top plate: mode brand engraving, readout window, body + shoot-mode dials.
@@ -1515,7 +1566,8 @@ struct ContentView: View {
     }
 
     private func presetChip(_ preset: FilmPreset) -> some View {
-        let selected = !logOn && settings.lutChoice == "none" && settings.presetId == preset.id
+        let selected = !logOn && ((settings.lutChoice == "none" && settings.presetId == preset.id)
+            || (preset.binLUTId != nil && settings.lutChoice == "bin:\(preset.binLUTId!)" && settings.presetId == preset.id))
         return Button { selectPreset(preset) } label: {
             VStack(spacing: 4) {
                 ZStack {
@@ -1662,6 +1714,41 @@ struct ContentView: View {
                                     Label("删除自定义滤镜", systemImage: "trash")
                                 }
                             }
+                    }
+                    Rectangle().fill(palette.hairline).frame(width: 1, height: 44)
+                    // 原版 80 条 bin LUT 全库（真实数据内嵌）
+                    ForEach(BinLUTs.all) { entry in
+                        let selected = !logOn && settings.lutChoice == "bin:\(entry.id)"
+                        Button { selectBinLUT(entry) } label: {
+                            VStack(spacing: 4) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .fill(LinearGradient(colors: [Color(hk: 0x4A3B28), Color(hk: 0x171310)],
+                                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                                    VStack(spacing: 1) {
+                                        EngravedLabel(text: entry.group, size: 8, color: palette.accent, tracking: 1.6)
+                                        EngravedLabel(text: "LUT", size: 7, color: .white.opacity(0.75), tracking: 2)
+                                    }
+                                    if selected, let img = camera.previewImage {
+                                        Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
+                                            .frame(width: 56, height: 42).clipped()
+                                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                                            .opacity(0.92)
+                                    }
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .stroke(selected ? palette.accent : Color.white.opacity(0.16),
+                                                lineWidth: selected ? 2 : 1)
+                                }
+                                .frame(width: 56, height: 42)
+                                Text(entry.name)
+                                    .font(.system(size: 10, weight: selected ? .bold : .regular))
+                                    .foregroundColor(selected ? palette.accent : palette.bodyText.opacity(0.85))
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 60)
+                            .offset(y: selected ? -3 : 0)
+                        }
+                        .buttonStyle(.plain)
                     }
                     Rectangle().fill(palette.hairline).frame(width: 1, height: 44)
                     ForEach(FilmPreset.all) { p in
@@ -2082,6 +2169,10 @@ struct ContentView: View {
                                       selection: $gridMode, palette: palette)
                     EngravedToggle(title: "水平仪", isOn: $showLevel, palette: palette)
                     EngravedToggle(title: "直方图", isOn: $showHistogram, palette: palette)
+                    EngravedToggle(title: "人像虚化", isOn: Binding(
+                        get: { portraitBlurStored },
+                        set: { portraitBlurStored = $0; camera.portraitBlur = $0 }), palette: palette)
+                    EngravedToggle(title: "显影动画", isOn: $developAnim, palette: palette)
 
                     proSection("格式 FORMAT")
                     if camera.supportsProRAW {
@@ -2161,7 +2252,7 @@ struct ContentView: View {
 
     private var settingsSheet: some View {
         SettingsSheet(palette: palette, currentFrame: frameStyle, modeName: xcamMode.name,
-                      frameStyles: frameStyles, volumeShutter: $volumeShutter) { f in
+                      frameStyles: frameStyles, volumeShutter: $volumeShutter, developAnim: $developAnim) { f in
             setFrameStyle(f)
         }
         .presentationDetents([.medium, .large])
@@ -2232,6 +2323,7 @@ struct SettingsSheet: View {
     var modeName: String = ""
     let frameStyles: [FrameStyle]
     @Binding var volumeShutter: Bool
+    @Binding var developAnim: Bool
     let onSelectFrame: (FrameStyle) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var iconMessage: String? = nil
@@ -2332,6 +2424,9 @@ struct SettingsSheet: View {
 
                     sectionTitle("拍摄 CAPTURE")
                     EngravedToggle(title: "音量键快门", isOn: $volumeShutter, palette: palette)
+                    EngravedToggle(title: "显影动画", isOn: $developAnim, palette: palette)
+                    Text("拍完先出负片，约 3 秒显影成正片；点画面可跳过，不挡快门。")
+                        .font(.system(size: 11)).foregroundColor(palette.dimText)
                     Text("开启后按任意音量键触发拍摄（系统音量条可能短暂出现）。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
 
@@ -2351,10 +2446,10 @@ struct SettingsSheet: View {
                         HStack {
                             EngravedLabel(text: "X CAMERA", size: 12, color: palette.bodyText, tracking: 3)
                             Spacer()
-                            Text("1.2").font(.system(size: 13, weight: .bold, design: .monospaced))
+                            Text("1.2.1").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("X相机 v1.2：柯达 / 徕卡 / 哈苏 / 法新社四机身模式，各自独立预设（内置 LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("X相机 v1.2.1：柯达 / 徕卡 / 哈苏 / 法新社四机身模式，各自独立预设（内置 LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
@@ -2729,5 +2824,114 @@ struct GallerySheet: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - 显影动画（负片 → 显影 → 定影 → 正片）
+
+/// 拍完后成片以负片形态出现，显影液自上而下浸润，影像逐渐浮现定影。
+/// 四模式色调：柯达暖橙负片 / 徕卡黑白负片 / 哈苏冷青负片 / 法新社电讯蓝负片。
+struct DevelopingCard: View {
+    let image: UIImage
+    let mode: XCamMode
+    let progress: Double   // 0...1
+
+    private var tint: Color {
+        switch mode {
+        case .kodak: return Color(hk: 0xB84A12)
+        case .leica: return Color(hk: 0x2B2B2B)
+        case .hassel: return Color(hk: 0x1E4A4A)
+        case .afp: return Color(hk: 0x123A6B)
+        }
+    }
+    private var title: String {
+        switch mode {
+        case .kodak: return "D-76 显影"
+        case .leica: return "黑白显影"
+        case .hassel: return "XPan 显影"
+        case .afp: return "电讯显影中"
+        }
+    }
+    private var stage: String {
+        switch progress {
+        case ..<0.12: return "负片"
+        case ..<0.55: return "显影中…"
+        case ..<0.88: return "定影…"
+        default: return "显影完成"
+        }
+    }
+    /// 显影前沿位置（0 顶 → 1 底），带柔边
+    private var front: Double { min(1.15, progress * 1.25) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            sprockets
+            ZStack {
+                // 正片（底层）
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
+                    .saturation(0.55 + 0.45 * progress)
+                    .contrast(0.92 + 0.08 * progress)
+                    .blur(radius: (1 - progress) * 2.2)
+                // 负片层：反色 + 模式色调，显影前沿扫过处消失
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
+                    .colorInvert()
+                    .saturation(mode == .leica ? 0 : 0.85)
+                    .hueRotation(.degrees(mode == .kodak ? -18 : (mode == .afp ? 24 : 8)))
+                    .brightness(-0.06)
+                    .overlay(tint.opacity(0.34).blendMode(.multiply))
+                    .mask(
+                        GeometryReader { geo in
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: max(0, front - 0.22)),
+                                    .init(color: .black, location: min(1, front + 0.05)),
+                                ],
+                                startPoint: .top, endPoint: .bottom)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                        }
+                    )
+                // 显影液光泽带（前沿）
+                GeometryReader { geo in
+                    LinearGradient(colors: [.clear, Color.white.opacity(0.20), .clear],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 46)
+                        .offset(y: geo.size.height * CGFloat(front) - 23)
+                        .opacity(progress < 0.92 ? 1 : 0)
+                }
+                .allowsHitTesting(false)
+            }
+            .clipped()
+            sprockets
+            HStack {
+                EngravedLabel(text: title, size: 10, color: Color(hk: 0xE8E2D4), tracking: 2.4)
+                Spacer()
+                Text(stage).font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundColor(Color(hk: 0xE8E2D4))
+                Text("\(Int(progress * 100))%")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(paletteAccent)
+                    .frame(width: 42, alignment: .trailing)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+        }
+        .background(Color(hk: 0x14120E))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .shadow(color: .black.opacity(0.65), radius: 22, x: 0, y: 10)
+    }
+
+    private var paletteAccent: Color { hkPalette(for: mode).accent }
+
+    private var sprockets: some View {
+        HStack(spacing: 7) {
+            ForEach(0..<18, id: \.self) { _ in
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color(hk: 0xE8E2D4).opacity(0.85))
+                    .frame(width: 9, height: 6)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .clipped()
     }
 }
