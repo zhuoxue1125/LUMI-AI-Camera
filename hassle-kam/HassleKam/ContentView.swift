@@ -1328,7 +1328,7 @@ struct ContentView: View {
         Text(s)
             .font(.system(size: 9, weight: .bold)).tracking(0.8)
             .foregroundColor(palette.accent)
-            .padding(.horizontal, 6).padding(.vertical: 2.5)
+            .padding(.horizontal, 6).padding(.vertical, 2.5)
             .background(RoundedRectangle(cornerRadius: 3).fill(Color.black.opacity(0.55)))
             .overlay(RoundedRectangle(cornerRadius: 3).stroke(palette.accent.opacity(0.7), lineWidth: 0.8))
     }
