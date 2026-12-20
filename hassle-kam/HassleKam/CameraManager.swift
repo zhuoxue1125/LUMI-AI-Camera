@@ -745,9 +745,11 @@ final class CameraManager: NSObject, ObservableObject {
             }
             return
         }
-        // 照片套滤镜裁切（不加相框，避免与视频不一致），嵌入配对标识后与视频存为 Live Photo
+        // 照片套滤镜裁切 + 模式边框（实况照片相框），嵌入配对标识后与视频存为 Live Photo
         let preset = preset, lut = lut, intensity = lutIntensity, ratio = aspect.ratio
         let grain = grainAmount, postAdjust = postAdjustLUT
+        let frameStyle = frameStyle, modeName = modeName
+        let aspectLabel = aspect.rawValue, isoV = iso, shutter = shutterSeconds, focal = lensLabel
         let quality = jpegQuality
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var img = ImagePipeline.crop(ci, ratio: ratio)
@@ -761,11 +763,17 @@ final class CameraManager: NSObject, ObservableObject {
                 }
                 return
             }
-            let ui = UIImage(cgImage: cg)
+            var ui = UIImage(cgImage: cg)
+            if frameStyle != .none {
+                ui = FrameRenderer.render(photo: ui, style: frameStyle, aspectLabel: aspectLabel,
+                                          presetName: lut?.name ?? preset.name,
+                                          iso: isoV, shutter: shutter, focal: focal,
+                                          modeName: modeName)
+            }
             let jpeg = ui.jpegData(compressionQuality: quality) ?? Data()
             let final = Self.embedMetadata(data: jpeg, sourceMetadata: metadata,
                                            makerAppleID: assetID,
-                                           pixelSize: CGSize(width: cg.width, height: cg.height)) ?? jpeg
+                                           pixelSize: CGSize(width: ui.size.width * ui.scale, height: ui.size.height * ui.scale)) ?? jpeg
             let thumb = Self.makeThumbnail(ui)
             Task { @MainActor in
                 guard let self else { return }

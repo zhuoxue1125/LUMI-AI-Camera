@@ -115,6 +115,88 @@ enum XCamMode: String, CaseIterable, Identifiable {
         }
         return dict
     }()
+    /// 该模式系列滤镜清单（命名对齐原版 assets/kodak_luts 系列；
+    /// 除四条内置 cube LUT 外，其余为参数预设近似，非原 .bin LUT 数据）。
+    var seriesPresets: [FilmPreset] {
+        switch self {
+        case .kodak:
+            return [
+                FilmPreset(id: "xcam_k_gold200", name: "Gold 200", saturation: 1.16, contrast: 1.02,
+                           temperature: 6900, tint: 8, vibrance: 0.22, grain: 0.05, vignette: 0.14),
+                FilmPreset(id: "xcam_k_ektar100", name: "Ektar 100", saturation: 1.30, contrast: 1.10,
+                           temperature: 6350, vibrance: 0.30, grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_kodachrome64", name: "Kodachrome 64", saturation: 1.22, contrast: 1.16,
+                           temperature: 6250, tint: 4, vibrance: 0.18, grain: 0.03, vignette: 0.20),
+                FilmPreset(id: "xcam_k_vision50d", name: "Vision3 50D", saturation: 0.98, contrast: 0.96,
+                           temperature: 6500, vibrance: 0.08, grain: 0.02, vignette: 0.08),
+                FilmPreset(id: "xcam_k_vision250d", name: "Vision3 250D", saturation: 1.02, contrast: 0.98,
+                           temperature: 6600, tint: 3, vibrance: 0.10, grain: 0.035, vignette: 0.10),
+                FilmPreset(id: "xcam_k_vision500t", name: "Vision3 500T", saturation: 1.00, contrast: 0.95,
+                           temperature: 5900, tint: -10, fade: 0.03, grain: 0.06, vignette: 0.18),
+                FilmPreset(id: "xcam_k_vision200t", name: "Vision3 200T", saturation: 1.04, contrast: 0.97,
+                           temperature: 6000, tint: -6, grain: 0.045, vignette: 0.14),
+                FilmPreset(id: "xcam_k_cinestill50d", name: "CineStill 50D", saturation: 1.06, contrast: 0.98,
+                           temperature: 6400, tint: 2, fade: 0.02, grain: 0.03, vignette: 0.12),
+                FilmPreset(id: "xcam_k_trix400", name: "Tri-X 400", contrast: 1.28, brightness: -0.02,
+                           mono: true, grain: 0.09, vignette: 0.30),
+                FilmPreset(id: "xcam_k_tmax100", name: "T-Max 100", contrast: 1.10, mono: true,
+                           grain: 0.03, vignette: 0.16),
+                FilmPreset(id: "xcam_k_ultramax400", name: "UltraMax 400", saturation: 1.20, contrast: 1.06,
+                           temperature: 6750, tint: 6, vibrance: 0.24, grain: 0.055, vignette: 0.16),
+                FilmPreset(id: "xcam_k_aerochrome", name: "Aerochrome", saturation: 1.45, contrast: 1.12,
+                           temperature: 7200, tint: 26, vibrance: 0.35, grain: 0.04, vignette: 0.18),
+            ]
+        case .leica:
+            return [
+                FilmPreset(id: "xcam_l_classic", name: "徕卡-经典", saturation: 1.06, contrast: 1.12,
+                           temperature: 6300, tint: 4, vibrance: 0.12, grain: 0.03, vignette: 0.28),
+                FilmPreset(id: "xcam_l_modern", name: "徕卡-现代", saturation: 1.10, contrast: 1.06,
+                           temperature: 6450, vibrance: 0.16, grain: 0.015, vignette: 0.14),
+                FilmPreset(id: "xcam_l_vivid", name: "徕卡-生动", saturation: 1.34, contrast: 1.12,
+                           temperature: 6350, vibrance: 0.38, grain: 0.02, vignette: 0.18),
+                FilmPreset(id: "xcam_l_cyan", name: "徕卡-青蓝", saturation: 1.08, contrast: 1.08,
+                           temperature: 5850, tint: -14, vibrance: 0.14, grain: 0.025, vignette: 0.22),
+                FilmPreset(id: "xcam_l_bwtrue", name: "徕卡-黑白真彩", contrast: 1.22, mono: true,
+                           grain: 0.05, vignette: 0.32),
+                FilmPreset(id: "xcam_l_m", name: "Leica M", saturation: 1.04, contrast: 1.14,
+                           temperature: 6280, tint: 2, grain: 0.035, vignette: 0.30),
+                FilmPreset(id: "xcam_l_m10r", name: "Leica M10-R", saturation: 1.12, contrast: 1.10,
+                           temperature: 6400, vibrance: 0.20, grain: 0.02, vignette: 0.20),
+                FilmPreset(id: "xcam_l_q2", name: "Leica Q2", saturation: 1.14, contrast: 1.08,
+                           temperature: 6420, vibrance: 0.24, grain: 0.015, vignette: 0.16),
+                FilmPreset(id: "xcam_l_cine", name: "Leica Cine", saturation: 0.96, contrast: 1.04,
+                           temperature: 6150, tint: -4, fade: 0.04, grain: 0.04, vignette: 0.24),
+                FilmPreset(id: "xcam_l_pure", name: "Leica Pure", saturation: 1.01, contrast: 1.01,
+                           temperature: 6520, vibrance: 0.05, vignette: 0.06),
+            ]
+        case .hassel:
+            return [
+                FilmPreset(id: "xcam_h_classic", name: "哈苏经典", saturation: 1.05, contrast: 1.05,
+                           temperature: 6320, vibrance: 0.12, grain: 0.02, vignette: 0.16),
+                FilmPreset(id: "xcam_h_vivid", name: "哈苏鲜艳", saturation: 1.26, contrast: 1.10,
+                           temperature: 6280, vibrance: 0.32, grain: 0.015, vignette: 0.14),
+            ]
+        case .afp:
+            return [
+                FilmPreset(id: "xcam_a_gold", name: "法新社-金色闪光", saturation: 1.24, contrast: 1.10,
+                           temperature: 7050, tint: 10, vibrance: 0.28, grain: 0.03, vignette: 0.18),
+                FilmPreset(id: "xcam_a_crimson", name: "法新社-绯红残阳", saturation: 1.30, contrast: 1.14,
+                           temperature: 7150, tint: 16, vibrance: 0.22, grain: 0.04, vignette: 0.24),
+                FilmPreset(id: "xcam_a_orange", name: "法新社-橙红年代", saturation: 1.18, contrast: 1.06,
+                           temperature: 6950, tint: 12, fade: 0.05, grain: 0.06, vignette: 0.20),
+                FilmPreset(id: "xcam_a_aged", name: "法新社-岁月残卷", saturation: 0.78, contrast: 0.94,
+                           brightness: 0.02, temperature: 6850, sepia: 0.28, fade: 0.10,
+                           grain: 0.08, vignette: 0.28),
+                FilmPreset(id: "xcam_a_blackpurple", name: "法新社-黑紫", saturation: 1.10, contrast: 1.18,
+                           brightness: -0.03, temperature: 5750, tint: 22, grain: 0.04, vignette: 0.34),
+                FilmPreset(id: "xcam_a_silicon", name: "法新社-硅基幻想", saturation: 1.16, contrast: 1.12,
+                           temperature: 5600, tint: -18, vibrance: 0.20, grain: 0.02, vignette: 0.20),
+                FilmPreset(id: "xcam_a_redgreen", name: "法新社-强红墨绿", saturation: 1.22, contrast: 1.16,
+                           temperature: 6200, tint: -8, vibrance: 0.18, grain: 0.035, vignette: 0.22),
+            ]
+        }
+    }
+
     /// 出厂默认（首次进入该模式时写入，之后以用户保存为准）
     var defaultSettings: ModeSettings {
         switch self {
@@ -222,7 +304,7 @@ enum ShootMode: String, CaseIterable, Identifiable {
 }
 
 enum FrameStyle: String, CaseIterable, Identifiable {
-    case none, kodak, leica, hasselWide, afp, classic, params, luna, noel
+    case none, kodak, leica, hasselWide, afp, kodakMarkTL, kodakMarkBL, classic, params, luna, noel
     var id: String { rawValue }
     var name: String {
         switch self {
@@ -231,6 +313,8 @@ enum FrameStyle: String, CaseIterable, Identifiable {
         case .leica: return "徕卡白框"
         case .hasselWide: return "哈苏宽幅框"
         case .afp: return "法新社新闻边"
+        case .kodakMarkTL: return "KODAK标志·左上"
+        case .kodakMarkBL: return "KODAK标志·左下"
         case .classic: return "经典白框"
         case .params: return "参数条"
         case .luna: return "标志款"
@@ -245,9 +329,9 @@ enum FrameStyle: String, CaseIterable, Identifiable {
 
 // MARK: - 胶片预设
 
-struct FilmPreset: Identifiable, Equatable {
-    let id: String
-    let name: String
+struct FilmPreset: Identifiable, Equatable, Codable {
+    var id: String
+    var name: String
     var saturation: Double = 1.0
     var contrast: Double = 1.0
     var brightness: Double = 0.0
@@ -298,6 +382,16 @@ struct FilmPreset: Identifiable, Equatable {
         FilmPreset(id: "film", name: "胶片", saturation: 0.92, contrast: 0.95, brightness: 0.01,
                    temperature: 6700, sepia: 0.12, fade: 0.08, grain: 0.07, vignette: 0.22),
     ]
+}
+
+extension FilmPreset {
+    /// 按 id 查预设：四模式系列滤镜 + 通用胶片预设（自定义滤镜由 UI 层先查）。
+    static func lookup(id: String) -> FilmPreset? {
+        for mode in XCamMode.allCases {
+            if let hit = mode.seriesPresets.first(where: { $0.id == id }) { return hit }
+        }
+        return all.first(where: { $0.id == id })
+    }
 }
 
 // MARK: - .cube LUT
@@ -525,6 +619,8 @@ enum FrameRenderer {
         case .afp:
             border = w * 0.045; topBand = w * 0.115; bottom = w * 0.12
             background = .white
+        case .kodakMarkTL, .kodakMarkBL:
+            border = 0; topBand = 0; bottom = 0; background = .black
         case .classic, .noel:
             border = w * 0.045; topBand = border; bottom = w * 0.14; background = .white
         case .params:
@@ -666,6 +762,20 @@ enum FrameRenderer {
                           right: params, y: stripTop + bottom * 0.34,
                           font: capFont, leftColor: ink,
                           rightColor: UIColor(white: 0.42, alpha: 1))
+            case .kodakMarkTL, .kodakMarkBL:
+                // 无边框，标志直接印于画面内（左上/左下），下方小字参数
+                let yellow = UIColor(red: 1.0, green: 0.78, blue: 0.05, alpha: 1)
+                let titleFont = UIFont.systemFont(ofSize: fontSize * 1.25, weight: .heavy)
+                let monoFont = UIFont.monospacedSystemFont(ofSize: fontSize * 0.82, weight: .medium)
+                let inset = w * 0.035
+                let titleY = style == .kodakMarkTL ? inset : size.height - inset - fontSize * 2.6
+                ctx.cgContext.setShadow(offset: CGSize(width: 0, height: 2), blur: 6,
+                                        color: UIColor.black.withAlphaComponent(0.65).cgColor)
+                drawLeft("KODAK", x: inset, y: titleY, font: titleFont, color: yellow,
+                         kern: fontSize * 0.08)
+                drawLeft(params, x: inset, y: titleY + fontSize * 1.55, font: monoFont,
+                         color: UIColor.white.withAlphaComponent(0.92))
+                ctx.cgContext.setShadow(offset: .zero, blur: 0, color: nil)
             case .classic:
                 let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
                 let y = stripTop + (bottom - fontSize) / 2.2

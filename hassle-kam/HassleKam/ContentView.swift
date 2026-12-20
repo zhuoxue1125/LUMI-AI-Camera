@@ -780,6 +780,7 @@ struct ContentView: View {
     @State private var showGallery = false
     @State private var importingLUT = false
     @State private var luts: [CubeLUT] = []
+    @State private var customPresets: [FilmPreset] = []
     @State private var logOn = false
     @State private var focusPoint: CGPoint? = nil
     @State private var focusScale: CGFloat = 1.6
@@ -792,7 +793,7 @@ struct ContentView: View {
     private let bodies: [XCamMode] = [.kodak, .leica, .hassel, .afp]
     private let aspects: [AspectMode] = [.film32, .x2d, .wide, .xpan, .square]
     private let modes: [ShootMode] = [.normal, .hq, .hqRaw, .up, .fast, .night, .live, .doubleExp, .pano]
-    private let frameStyles: [FrameStyle] = [.kodak, .leica, .hasselWide, .afp, .classic, .params, .luna, .noel, .none]
+    private let frameStyles: [FrameStyle] = [.kodak, .leica, .hasselWide, .afp, .kodakMarkTL, .kodakMarkBL, .classic, .params, .luna, .noel, .none]
 
     private var xcamMode: XCamMode { XCamMode(rawValue: currentModeKey) ?? .kodak }
     private var palette: HKPalette { hkPalette(for: xcamMode) }
@@ -801,6 +802,17 @@ struct ContentView: View {
     /// 设置里选中的边框样式（frameOn=false 时成片不加框，但样式仍记住）
     private var frameStyle: FrameStyle { FrameStyle.fromStorageKey(settings.frameKey) ?? .classic }
     private var modeIndex: Int { modes.firstIndex(of: shootMode) ?? 0 }
+    /// 全景按机身命名（对齐原版：KODAK 全景 / 全景 AFP / 哈苏宽幅全景）
+    private func shootModeName(_ m: ShootMode) -> String {
+        guard m == .pano else { return m.name }
+        switch xcamMode {
+        case .kodak: return "KODAK 全景"
+        case .afp: return "全景 AFP"
+        case .hassel: return "哈苏宽幅全景"
+        case .leica: return "全景"
+        }
+    }
+    private var shootModeDisplayName: String { shootModeName(shootMode) }
     private var bodyIndex: Int { bodies.firstIndex(of: xcamMode) ?? 0 }
     private var aspectIndex: Int { aspects.firstIndex(of: aspect) ?? 0 }
     private var currentPresetName: String {
@@ -830,6 +842,7 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            loadCustomPresets()
             loadStoredLUTs()
             applyStoredConfig()
             camera.start()
@@ -901,7 +914,8 @@ struct ContentView: View {
             } else {
                 camera.lut = nil
                 camera.postAdjustLUT = false
-                camera.preset = FilmPreset.all.first(where: { $0.id == settings.presetId })
+                camera.preset = customPresets.first(where: { $0.id == settings.presetId })
+                    ?? FilmPreset.lookup(id: settings.presetId)
                     ?? xcamMode.companionPreset
             }
         }
@@ -1083,7 +1097,7 @@ struct ContentView: View {
                                         .foregroundColor(shootMode == m ? palette.accent : Color(hk: 0xCFCdc6))
                                         .frame(width: 30)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(m.name)
+                                        Text(shootModeName(m))
                                             .font(.system(size: 15, weight: .semibold))
                                             .foregroundColor(.white)
                                         Text(m.desc)
@@ -1206,7 +1220,7 @@ struct ContentView: View {
                            index: bodyIndex, count: bodies.count, palette: palette, diameter: 44) { i in
                     setBody(bodies[i], enterCamera: false)
                 }
-                RotaryDial(title: "模式", valueLabel: shootMode.name,
+                RotaryDial(title: "模式", valueLabel: shootModeDisplayName,
                            index: modeIndex, count: modes.count, palette: palette, diameter: 44) { i in
                     setMode(modes[i])
                 }
@@ -1226,7 +1240,7 @@ struct ContentView: View {
             }
             HStack(spacing: 8) {
                 readoutCell(label: "EV", value: String(format: "%+.1f", Double(camera.evBias)))
-                readoutCell(label: "模式", value: shootMode.name)
+                readoutCell(label: "模式", value: shootModeDisplayName)
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
@@ -1335,7 +1349,7 @@ struct ContentView: View {
             VStack {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(shootMode.name)
+                        Text(shootModeDisplayName)
                             .font(.system(size: 11, weight: .bold)).tracking(1.2)
                             .foregroundColor(.white)
                             .shadow(color: .black.opacity(0.7), radius: 2, x: 0, y: 1)
@@ -1500,6 +1514,70 @@ struct ContentView: View {
                               startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
+    private func presetChip(_ preset: FilmPreset) -> some View {
+        let selected = !logOn && settings.lutChoice == "none" && settings.presetId == preset.id
+        return Button { selectPreset(preset) } label: {
+            VStack(spacing: 4) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7).fill(presetGradient(preset))
+                    if selected, let img = camera.previewImage {
+                        Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
+                            .frame(width: 56, height: 42).clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                            .opacity(0.92)
+                    }
+                    RoundedRectangle(cornerRadius: 7)
+                        .stroke(selected ? palette.accent : Color.white.opacity(0.16),
+                                lineWidth: selected ? 2 : 1)
+                    if selected {
+                        Circle().fill(palette.accent).frame(width: 7, height: 7)
+                            .offset(x: 20, y: -14)
+                    }
+                }
+                .frame(width: 56, height: 42)
+                Text(preset.name)
+                    .font(.system(size: 10, weight: selected ? .bold : .regular))
+                    .foregroundColor(selected ? palette.accent : palette.bodyText.opacity(0.85))
+                    .lineLimit(1)
+            }
+            .frame(width: 60)
+            .offset(y: selected ? -3 : 0)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: 自定义滤镜（保存为滤镜）
+
+    private func loadCustomPresets() {
+        if let data = UserDefaults.standard.data(forKey: "xcam.customPresets"),
+           let decoded = try? JSONDecoder().decode([FilmPreset].self, from: data) {
+            customPresets = decoded
+        }
+    }
+    private func persistCustomPresets() {
+        if let data = try? JSONEncoder().encode(customPresets) {
+            UserDefaults.standard.set(data, forKey: "xcam.customPresets")
+        }
+    }
+    /// 把当前色彩（模式微调或所选预设）+ 颗粒存为自定义滤镜。
+    private func saveAsCustomPreset() {
+        var preset = camera.preset
+        preset.id = "custom:\(UUID().uuidString)"
+        preset.name = "自定义\(customPresets.count + 1)·\(xcamMode.name)"
+        if settings.grainOn { preset.grain = settings.grainAmount }
+        customPresets.append(preset)
+        persistCustomPresets()
+        camera.statusText = "已保存为滤镜「\(preset.name)」"
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+    private func deleteCustomPreset(_ preset: FilmPreset) {
+        customPresets.removeAll { $0.id == preset.id }
+        persistCustomPresets()
+        if settings.presetId == preset.id {
+            updateSettings { $0.lutChoice = "builtin:\(xcamMode.rawValue)"; $0.presetId = "" }
+        }
+    }
+
     private func builtinGradient(_ mode: XCamMode) -> LinearGradient {
         let pair: (UInt32, UInt32)
         switch mode {
@@ -1572,6 +1650,18 @@ struct ContentView: View {
                             .offset(y: selected ? -3 : 0)
                         }
                         .buttonStyle(.plain)
+                    }
+                    Rectangle().fill(palette.hairline).frame(width: 1, height: 44)
+                    ForEach(xcamMode.seriesPresets) { p in
+                        presetChip(p)
+                    }
+                    ForEach(customPresets) { p in
+                        presetChip(p)
+                            .contextMenu {
+                                Button(role: .destructive) { deleteCustomPreset(p) } label: {
+                                    Label("删除自定义滤镜", systemImage: "trash")
+                                }
+                            }
                     }
                     Rectangle().fill(palette.hairline).frame(width: 1, height: 44)
                     ForEach(FilmPreset.all) { p in
@@ -1852,7 +1942,21 @@ struct ContentView: View {
                         .buttonStyle(.plain)
                     }
                     .padding(.vertical, 4)
-                    Text("LUT 强度、画幅、边框、曝光补偿、颗粒、拍摄模式均按\(xcamMode.name)单独保存，切机身互不干扰。")
+                    Button {
+                        saveAsCustomPreset()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "plus.circle.fill").font(.system(size: 14))
+                            Text("+ 保存为滤镜（自定义滤镜）")
+                                .font(.system(size: 12.5, weight: .semibold))
+                        }
+                        .foregroundColor(palette.bodyText)
+                        .frame(maxWidth: .infinity).padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(Color.black.opacity(0.25)))
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(palette.hairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    Text("LUT 强度、画幅、边框、曝光补偿、颗粒、拍摄模式均按\(xcamMode.name)单独保存，切机身互不干扰。自定义滤镜长按可删除。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
 
                     proSection("曝光 EXPOSURE")
@@ -2089,8 +2193,14 @@ struct ContentView: View {
     }
 
     private func importLUTs(_ urls: [URL]) {
+        // 对齐原版：最多导入 10 个 3D LUT
+        let room = max(0, 10 - luts.count)
+        if room == 0 {
+            camera.statusText = "LUT 已达上限 10 个"
+            return
+        }
         var imported = 0
-        for url in urls {
+        for url in urls.prefix(room) {
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             guard let text = try? String(contentsOf: url, encoding: .utf8),
@@ -2102,7 +2212,7 @@ struct ContentView: View {
             }
         }
         loadStoredLUTs()
-        camera.statusText = imported > 0 ? "已导入 \(imported) 个 LUT" : "LUT 导入失败"
+        camera.statusText = imported > 0 ? "已导入 \(imported) 个 LUT（共 \(luts.count)/10）" : "LUT 导入失败"
     }
 
     private func shutterText(_ seconds: Double) -> String {
@@ -2225,6 +2335,17 @@ struct SettingsSheet: View {
                     Text("开启后按任意音量键触发拍摄（系统音量条可能短暂出现）。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
 
+                    sectionTitle("老徐实验室 LAB")
+                    VStack(alignment: .leading, spacing: 6) {
+                        EngravedLabel(text: "D-76 显影流程", size: 11, color: palette.bodyText, tracking: 2)
+                        Text("显影 → 停显 → 定影 → 水洗。四套专属算法、材质与滤镜，每模式独立预设；名称与标志仅作主题致敬。")
+                            .font(.system(size: 12.5)).foregroundColor(palette.dimText)
+                            .lineSpacing(3)
+                    }
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.35)))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.hairline, lineWidth: 1))
+
                     sectionTitle("关于 ABOUT")
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -2311,6 +2432,25 @@ struct SettingsSheet: View {
                     Spacer()
                     Rectangle().fill(Color.white).frame(height: 8)
                 }
+            case .kodakMarkTL, .kodakMarkBL:
+                VStack {
+                    if f == .kodakMarkTL {
+                        HStack {
+                            Text("KODAK").font(.system(size: 6, weight: .heavy))
+                                .foregroundColor(Color(hk: 0xFFC72C))
+                            Spacer()
+                        }
+                        Spacer()
+                    } else {
+                        Spacer()
+                        HStack {
+                            Text("KODAK").font(.system(size: 6, weight: .heavy))
+                                .foregroundColor(Color(hk: 0xFFC72C))
+                            Spacer()
+                        }
+                    }
+                }
+                .padding(4)
             case .none:
                 EmptyView()
             case .classic:
