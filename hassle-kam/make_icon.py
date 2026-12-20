@@ -32,5 +32,7 @@ png = (b'\x89PNG\r\n\x1a\n'
        + chunk(b'IHDR', struct.pack('>IIBBBBB', S, S, 8, 2, 0, 0, 0))
        + chunk(b'IDAT', zlib.compress(raw, 6))
        + chunk(b'IEND', b''))
-open('HassleKam/Assets.xcassets/AppIcon.appiconset/icon-1024.png', 'wb').write(png)
+import os
+_out = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'HassleKam/Assets.xcassets/AppIcon.appiconset/icon-1024.png')
+open(_out, 'wb').write(png)
 print('icon written', len(png))
