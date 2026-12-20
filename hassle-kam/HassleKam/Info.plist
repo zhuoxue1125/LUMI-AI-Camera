@@ -3,19 +3,19 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
-	<key>CFBundleDisplayName</key><string>HassleKam</string>
+	<key>CFBundleDisplayName</key><string>X相机</string>
 	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>2.0</string>
-	<key>CFBundleVersion</key><string>2</string>
+	<key>CFBundleShortVersionString</key><string>1.2</string>
+	<key>CFBundleVersion</key><string>12</string>
 	<key>LSRequiresIPhoneOS</key><true/>
-	<key>NSCameraUsageDescription</key><string>HassleKam 需要相机权限进行取景拍摄</string>
-	<key>NSPhotoLibraryAddUsageDescription</key><string>HassleKam 需要相册权限保存照片</string>
-	<key>NSPhotoLibraryUsageDescription</key><string>HassleKam 需要相册权限查看与二次处理照片</string>
-	<key>NSMicrophoneUsageDescription</key><string>HassleKam 需要麦克风权限录制实况照片声音</string>
+	<key>NSCameraUsageDescription</key><string>X相机 需要相机权限进行取景拍摄</string>
+	<key>NSPhotoLibraryAddUsageDescription</key><string>X相机 需要相册权限保存照片</string>
+	<key>NSPhotoLibraryUsageDescription</key><string>X相机 需要相册权限查看与二次处理照片</string>
+	<key>NSMicrophoneUsageDescription</key><string>X相机 需要麦克风权限录制实况照片声音</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 	<key>UILaunchStoryboardName</key><string></string>

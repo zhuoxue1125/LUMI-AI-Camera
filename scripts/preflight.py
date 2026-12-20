@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# hassle-kam-ios branch: preflight for HassleKam sources only.
+# xcam-ios branch: preflight for X相机 sources only.
 from pathlib import Path
 root = Path(__file__).resolve().parent.parent
 required = [
@@ -7,6 +7,7 @@ required = [
     "hassle-kam/HassleKam/ContentView.swift",
     "hassle-kam/HassleKam/CameraManager.swift",
     "hassle-kam/HassleKam/Models.swift",
+    "hassle-kam/HassleKam/XCamData.swift",
     "hassle-kam/HassleKam/Info.plist",
     "LUMI.xcodeproj/project.pbxproj",
 ]
@@ -14,4 +15,4 @@ missing = [p for p in required if not (root / p).exists()]
 if missing:
     print("missing:", missing)
     raise SystemExit(1)
-print("HassleKam preflight OK")
+print("XCam preflight OK")

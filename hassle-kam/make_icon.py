@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-# HassleKam 图标生成（纯 Python 绘制，无第三方素材）
-# 产出：主图标 icon-1024.png + 备选图标 AppIcon-Moss/Orange/Noel (@2x 180, @3x 270)
+# X相机图标生成（纯 Python 绘制，无第三方素材）
+# 产出：主图标 icon-1024.png（四色 X）+ 备选 AppIcon-Moss/Orange/Noel (@2x 180, @3x 270)
+# 文件名沿用 HassleKam 工程的备选图标槽位，内容换成哈苏苔绿/柯达黄/法新社蓝。
 import zlib, struct, math, os
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -20,112 +21,64 @@ def write_png(path, S, px):
     print('icon written', path, len(png))
 
 
-def render(S, body, top, accent, dots=False):
+def render(S, body, top, x_colors, dot):
+    """x_colors: (左上, 右上, 左下, 右下) 四段 X 的颜色；dot: 右上圆点色。"""
     px = bytearray(S * S * 3)
-    def setp(x, y, r, g, b):
-        if 0 <= x < S and 0 <= y < S:
-            i = (y * S + x) * 3
-            px[i:i+3] = bytes((r, g, b))
-    def blend(x, y, r, g, b, a):
-        if 0 <= x < S and 0 <= y < S:
-            i = (y * S + x) * 3
-            px[i] = int(px[i] * (1 - a) + r * a)
-            px[i+1] = int(px[i+1] * (1 - a) + g * a)
-            px[i+2] = int(px[i+2] * (1 - a) + b * a)
-    # 机身底色 + 蒙皮噪点
-    for y in range(S):
-        for x in range(S):
-            n = ((x * 73856093) ^ (y * 19349663)) % 13 - 6
-            setp(x, y, max(0, body[0] + n), max(0, body[1] + n), max(0, body[2] + n))
-    # 顶盖条（银色/深色金属渐变）
     th = int(S * 0.16)
-    for y in range(th):
-        t = y / max(th, 1)
-        r = int(top[0] * (1.15 - 0.45 * t)); g = int(top[1] * (1.15 - 0.45 * t)); b = int(top[2] * (1.15 - 0.45 * t))
-        for x in range(S):
-            setp(x, y, min(255, r), min(255, g), min(255, b))
-    # 顶盖下沿刻线
-    for x in range(S):
-        setp(x, th, 10, 10, 10); setp(x, th + 1, 90, 90, 88)
-    cx, cy = S // 2, int(S * 0.58)
-    # 镜头外圈（金属环 + 黑圈 + 玻璃）
+    cx, cy = S * 0.5, S * 0.58
+    half = S * 0.30          # X 半宽/半高
+    bar = S * 0.085          # X 笔画半宽（垂直距离）
+    sx, sy, sr = S * 0.84, S * 0.08, S * 0.042
     for y in range(S):
         for x in range(S):
-            d = math.hypot(x - cx, y - cy)
-            if d < S * 0.335:
-                setp(x, y, 28, 28, 30)
-            if S * 0.315 < d < S * 0.335:
-                setp(x, y, 176, 172, 160)
-            if d < S * 0.27:
-                setp(x, y, 12, 14, 18)
-            if d < S * 0.185:
-                # 玻璃径向渐变（深蓝绿）
-                t = d / (S * 0.185)
-                setp(x, y, int(16 + 26 * (1 - t)), int(42 + 60 * (1 - t)), int(52 + 66 * (1 - t)))
-            if d < S * 0.085:
-                setp(x, y, 6, 10, 14)
-    # 玻璃高光
-    hx, hy = cx - int(S * 0.09), cy - int(S * 0.10)
-    for y in range(S):
-        for x in range(S):
-            d = math.hypot(x - hx, y - hy)
-            if d < S * 0.055:
-                blend(x, y, 220, 240, 245, 0.55 * (1 - d / (S * 0.055)))
-    # 光圈叶片线
-    for i in range(6):
-        a = math.radians(i * 60 + 15); a2 = math.radians(i * 60 + 78)
-        x1, y1 = cx + S * 0.26 * math.cos(a), cy + S * 0.26 * math.sin(a)
-        x2, y2 = cx + S * 0.10 * math.cos(a2), cy + S * 0.10 * math.sin(a2)
-        for t in range(201):
-            x = x1 + (x2 - x1) * t / 200; y = y1 + (y2 - y1) * t / 200
-            w = max(2, S // 170)
-            for dy in range(-w, w + 1):
-                for dx in range(-w, w + 1):
-                    if dx * dx + dy * dy <= w * w:
-                        blend(int(x) + dx, int(y) + dy, 200, 205, 200, 0.8)
-    # 快门钮（右上，accent 色圆 + 金属环）
-    sx, sy, sr = int(S * 0.82), int(S * 0.08), int(S * 0.045)
-    for y in range(S):
-        for x in range(S):
+            n = ((x * 73856093) ^ (y * 19349663)) % 11 - 5
+            if y < th:
+                t = y / max(th, 1)
+                r = int(top[0] * (1.12 - 0.42 * t)); g = int(top[1] * (1.12 - 0.42 * t)); b = int(top[2] * (1.12 - 0.42 * t))
+                col = (min(255, r), min(255, g), min(255, b))
+            else:
+                col = (max(0, body[0] + n), max(0, body[1] + n), max(0, body[2] + n))
+            # X：两条对角带
+            dx, dy = x - cx, y - cy
+            if abs(dx) <= half and abs(dy) <= half:
+                d1 = abs(dx - dy) / math.sqrt(2)   # 主对角（左上-右下）
+                d2 = abs(dx + dy) / math.sqrt(2)   # 副对角（右上-左下）
+                if d1 < bar or d2 < bar:
+                    if dy < 0:
+                        col = x_colors[0] if dx < 0 else x_colors[1]
+                    else:
+                        col = x_colors[2] if dx < 0 else x_colors[3]
+            # 快门钮（顶盖右上）
             d = math.hypot(x - sx, y - sy)
             if d < sr * 1.35:
-                setp(x, y, 150, 148, 140)
+                col = (150, 148, 140)
             if d < sr:
-                setp(x, y, accent[0], accent[1], accent[2])
-    # H 标识（左上刻字，像素绘制）
-    hx0, hy0, hw, hh, t = int(S * 0.09), int(S * 0.045), int(S * 0.075), int(S * 0.075), max(3, S // 90)
-    for y in range(hy0, hy0 + hh):
-        for x in range(hx0, hx0 + hw):
-            if x < hx0 + t or x > hx0 + hw - t or abs(y - (hy0 + hh // 2)) < t // 2:
-                setp(x, y, 235, 233, 226)
-    if dots:  # 圣诞限定：红绿金小圆点
-        cols = [(196, 48, 49), (46, 125, 72), (212, 175, 55)]
-        for i in range(14):
-            ang = i / 14 * 2 * math.pi
-            dx, dy = cx + int(S * 0.42 * math.cos(ang)), cy + int(S * 0.42 * math.sin(ang))
-            r = int(S * 0.022)
-            for y in range(dy - r, dy + r):
-                for x in range(dx - r, dx + r):
-                    if math.hypot(x - dx, y - dy) < r:
-                        c = cols[i % 3]
-                        setp(x, y, c[0], c[1], c[2])
+                col = dot
+            i = (y * S + x) * 3
+            px[i:i+3] = bytes(col)
     return px
 
 
+KODAK_Y = (242, 183, 5)
+LEICA_R = (227, 6, 19)
+HASSEL_G = (107, 120, 98)
+AFP_B = (0, 87, 168)
+CREAM = (239, 234, 217)
+
 VARIANTS = [
-    # (文件名, 机身, 顶盖, 快门色, 圆点)
-    ("primary", (24, 26, 25), (168, 166, 158), (232, 116, 36), False),
-    ("AppIcon-Moss", (62, 74, 58), (52, 60, 50), (232, 116, 36), False),
-    ("AppIcon-Orange", (30, 28, 27), (196, 96, 32), (245, 240, 230), False),
-    ("AppIcon-Noel", (20, 30, 26), (140, 30, 34), (212, 175, 55), True),
+    # (文件名, 机身, 顶盖, X四色, 圆点)
+    ("primary", (22, 23, 25), (176, 178, 180), (KODAK_Y, LEICA_R, HASSEL_G, AFP_B), LEICA_R),
+    ("AppIcon-Moss", (62, 74, 58), (52, 60, 50), (CREAM, CREAM, CREAM, CREAM), (232, 116, 36)),
+    ("AppIcon-Orange", (26, 24, 20), KODAK_Y, (KODAK_Y, KODAK_Y, LEICA_R, LEICA_R), LEICA_R),
+    ("AppIcon-Noel", (11, 42, 74), (227, 236, 245), (CREAM, CREAM, (140, 190, 230), (140, 190, 230)), AFP_B),
 ]
 
-for name, body, top, accent, dots in VARIANTS:
+for name, body, top, x_colors, dot in VARIANTS:
     if name == "primary":
         write_png(os.path.join(BASE, 'HassleKam/Assets.xcassets/AppIcon.appiconset/icon-1024.png'),
-                  1024, render(1024, body, top, accent, dots))
+                  1024, render(1024, body, top, x_colors, dot))
     else:
         for scale, size in ((2, 180), (3, 270)):
             write_png(os.path.join(BASE, f'HassleKam/Icons/{name}@{scale}x.png'),
-                      size, render(size, body, top, accent, dots))
+                      size, render(size, body, top, x_colors, dot))
 print('all icons done')

@@ -6,27 +6,177 @@ import UIKit
 
 enum AspectMode: String, CaseIterable, Identifiable {
     case xpan = "XPAN 65:24"
-    case x2d = "X2D 4:3"
+    case x2d = "4:3"
     case wide = "16:9"
+    case film32 = "3:2"
+    case square = "1:1"
     var id: String { rawValue }
     var ratio: CGFloat { // width / height
         switch self {
         case .xpan: return 65.0 / 24.0
         case .x2d: return 4.0 / 3.0
         case .wide: return 16.0 / 9.0
+        case .film32: return 3.0 / 2.0
+        case .square: return 1.0
+        }
+    }
+    /// 持久化键（与 rawValue 解耦，改显示名不丢设置）
+    var storageKey: String {
+        switch self {
+        case .xpan: return "xpan"
+        case .x2d: return "x2d"
+        case .wide: return "wide"
+        case .film32: return "film32"
+        case .square: return "square"
+        }
+    }
+    static func fromStorageKey(_ key: String) -> AspectMode? {
+        allCases.first { $0.storageKey == key }
+    }
+}
+
+/// X相机四机身模式：柯达 / 徕卡 / 哈苏 / 法新社，各自独立预设（LUT、画幅、边框、EV、颗粒…）。
+enum XCamMode: String, CaseIterable, Identifiable {
+    case kodak, leica, hassel, afp
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .kodak: return "柯达"
+        case .leica: return "徕卡"
+        case .hassel: return "哈苏"
+        case .afp: return "法新社"
+        }
+    }
+    var englishName: String {
+        switch self {
+        case .kodak: return "KODAK"
+        case .leica: return "LEICA"
+        case .hassel: return "HASSELBLAD"
+        case .afp: return "AFP"
+        }
+    }
+    var tagline: String {
+        switch self {
+        case .kodak: return "Portra 400 · 暖调胶片"
+        case .leica: return "M9 · 高对比街头"
+        case .hassel: return "XPan Chrome · 65:24 宽幅"
+        case .afp: return "强红 · 新闻纪实"
+        }
+    }
+    var desc: String {
+        switch self {
+        case .kodak: return "Portra 400 LUT + 暖调 + 颗粒，手摇过片快门声"
+        case .leica: return "Leica M9 LUT + 高对比，清脆快门声"
+        case .hassel: return "XPan Chrome LUT + 65:24 宽幅，反光板快门声"
+        case .afp: return "AFP 强红 LUT（红留色、其余压灰）+ 新闻白边"
+        }
+    }
+    /// 内置 LUT 键（XCamAssets）与显示名
+    var lutKey: String { rawValue }
+    var lutName: String {
+        switch self {
+        case .kodak: return "Portra 400"
+        case .leica: return "Leica M9"
+        case .hassel: return "XPan Chrome"
+        case .afp: return "AFP 强红"
+        }
+    }
+    /// LUT 之后的模式色彩微调 + 暗角（颗粒由独立开关/强度控制，见 ModeSettings）
+    var companionPreset: FilmPreset {
+        switch self {
+        case .kodak:
+            return FilmPreset(id: "xcam_kodak", name: "柯达 · Portra 400", saturation: 1.03,
+                              contrast: 0.98, brightness: 0.01, temperature: 6900, tint: 5,
+                              vibrance: 0.06, vignette: 0.12)
+        case .leica:
+            return FilmPreset(id: "xcam_leica", name: "徕卡 · M9", saturation: 1.05,
+                              contrast: 1.10, temperature: 6350, tint: 3,
+                              vibrance: 0.10, vignette: 0.26)
+        case .hassel:
+            return FilmPreset(id: "xcam_hassel", name: "哈苏 · XPan Chrome", saturation: 1.06,
+                              contrast: 1.05, temperature: 6320, tint: 1,
+                              vibrance: 0.12, vignette: 0.16)
+        case .afp:
+            return FilmPreset(id: "xcam_afp", name: "法新社 · 强红", saturation: 1.08,
+                              contrast: 1.08, temperature: 6450, tint: 0,
+                              vibrance: 0.05, vignette: 0.08)
+        }
+    }
+    var builtinLUT: CubeLUT? { Self.builtinLUTs[rawValue] }
+    /// 四条内置 LUT 只解码一次（17 点，预览/成片共用同一份 CIColorCube 数据）
+    static let builtinLUTs: [String: CubeLUT] = {
+        var dict: [String: CubeLUT] = [:]
+        for mode in XCamMode.allCases {
+            if let cube = XCamAssets.lutCubeData(key: mode.lutKey) {
+                dict[mode.rawValue] = CubeLUT(id: "builtin:\(mode.rawValue)", name: mode.lutName,
+                                              size: cube.size, data: cube.data)
+            }
+        }
+        return dict
+    }()
+    /// 出厂默认（首次进入该模式时写入，之后以用户保存为准）
+    var defaultSettings: ModeSettings {
+        switch self {
+        case .kodak:
+            return ModeSettings(lutChoice: "builtin:kodak", presetId: "", lutIntensity: 1.0,
+                                aspectKey: AspectMode.film32.storageKey, frameKey: FrameStyle.kodak.storageKey,
+                                frameOn: true, evBias: 0, grainOn: true, grainAmount: 0.05,
+                                shootModeKey: "normal")
+        case .leica:
+            return ModeSettings(lutChoice: "builtin:leica", presetId: "", lutIntensity: 1.0,
+                                aspectKey: AspectMode.film32.storageKey, frameKey: FrameStyle.leica.storageKey,
+                                frameOn: true, evBias: 0, grainOn: true, grainAmount: 0.03,
+                                shootModeKey: "normal")
+        case .hassel:
+            return ModeSettings(lutChoice: "builtin:hassel", presetId: "", lutIntensity: 1.0,
+                                aspectKey: AspectMode.xpan.storageKey, frameKey: FrameStyle.hasselWide.storageKey,
+                                frameOn: true, evBias: 0, grainOn: false, grainAmount: 0.02,
+                                shootModeKey: "normal")
+        case .afp:
+            return ModeSettings(lutChoice: "builtin:afp", presetId: "", lutIntensity: 1.0,
+                                aspectKey: AspectMode.film32.storageKey, frameKey: FrameStyle.afp.storageKey,
+                                frameOn: true, evBias: 0, grainOn: false, grainAmount: 0.015,
+                                shootModeKey: "fast")
         }
     }
 }
 
-enum BodyTheme: String, CaseIterable, Identifiable {
-    case xpan = "XPAN · 极简"
-    case x2d = "X2D II · 苔绿"
-    var id: String { rawValue }
+/// 每模式独立保存的全部预设（UserDefaults 按模式存 JSON，切模式互不干扰）。
+struct ModeSettings: Codable, Equatable {
+    /// "builtin:<mode>" / "imported:<file>" / "none"（用胶片预设）
+    var lutChoice: String
+    var presetId: String
+    var lutIntensity: Double
+    var aspectKey: String
+    var frameKey: String
+    var frameOn: Bool
+    var evBias: Double
+    var grainOn: Bool
+    var grainAmount: Double
+    var shootModeKey: String
+
+    static func load(for mode: XCamMode) -> ModeSettings {
+        let key = "xcam.mode.\(mode.rawValue).settings"
+        if let data = UserDefaults.standard.data(forKey: key),
+           let decoded = try? JSONDecoder().decode(ModeSettings.self, from: data) {
+            return decoded
+        }
+        return mode.defaultSettings
+    }
+    func save(for mode: XCamMode) {
+        let key = "xcam.mode.\(mode.rawValue).settings"
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
 }
 
 enum ShootMode: String, CaseIterable, Identifiable {
     case normal, hq, hqRaw, up, fast, night, live, doubleExp, pano
     var id: String { rawValue }
+    var storageKey: String { rawValue }
+    static func fromStorageKey(_ key: String) -> ShootMode? { ShootMode(rawValue: key) }
 
     var name: String {
         switch self {
@@ -72,16 +222,24 @@ enum ShootMode: String, CaseIterable, Identifiable {
 }
 
 enum FrameStyle: String, CaseIterable, Identifiable {
-    case none, classic, params, luna, noel
+    case none, kodak, leica, hasselWide, afp, classic, params, luna, noel
     var id: String { rawValue }
     var name: String {
         switch self {
         case .none: return "无相框"
+        case .kodak: return "柯达胶片边"
+        case .leica: return "徕卡白框"
+        case .hasselWide: return "哈苏宽幅框"
+        case .afp: return "法新社新闻边"
         case .classic: return "经典白框"
         case .params: return "参数条"
         case .luna: return "标志款"
         case .noel: return "圣诞限定"
         }
+    }
+    var storageKey: String { rawValue }
+    static func fromStorageKey(_ key: String) -> FrameStyle? {
+        allCases.first { $0.storageKey == key }
     }
 }
 
@@ -179,8 +337,10 @@ enum ImagePipeline {
     static let context = CIContext(options: [.useSoftwareRenderer: false])
 
     /// 套预设（或 LUT）+ 颗粒 + 暗角，再按 intensity（0...1）与原图混合。
-    /// 有 LUT 时 LUT 替代预设的色彩链，颗粒/暗角仍取预设参数。
-    static func apply(_ image: CIImage, preset: FilmPreset, lut: CubeLUT?, intensity: Double) -> CIImage {
+    /// 有 LUT 时默认 LUT 替代预设色彩链；postAdjust=true（内置模式 LUT）时在 LUT 后
+    /// 再叠模式微调（暖调/对比等）。grain 非 nil 时覆盖预设颗粒量（0 = 关）。
+    static func apply(_ image: CIImage, preset: FilmPreset, lut: CubeLUT?, intensity: Double,
+                      grain: Double? = nil, postAdjust: Bool = false) -> CIImage {
         let amount = min(max(intensity, 0), 1)
         if amount <= 0 { return image }
         var img = image
@@ -190,7 +350,35 @@ enum ImagePipeline {
             f.setValue(lut.size, forKey: "inputCubeDimension")
             f.setValue(lut.data, forKey: "inputCubeData")
             img = f.outputImage ?? img
+            if postAdjust {
+                img = colorChain(img, preset: preset)
+            }
         } else {
+            img = colorChain(img, preset: preset)
+        }
+        if preset.vignette > 0 {
+            let e = img.extent
+            let f = CIFilter(name: "CIVignetteEffect")!
+            f.setValue(img, forKey: kCIInputImageKey)
+            f.setValue(CIVector(x: e.midX, y: e.midY), forKey: "inputCenter")
+            f.setValue(max(e.width, e.height) * 0.75, forKey: kCIInputRadiusKey)
+            f.setValue(preset.vignette, forKey: kCIInputIntensityKey)
+            f.setValue(0.5, forKey: "inputFalloff")
+            img = (f.outputImage ?? img).cropped(to: e)
+        }
+        let grainAmount = grain ?? preset.grain
+        if grainAmount > 0 {
+            img = addGrain(to: img, amount: grainAmount)
+        }
+        if amount < 1 {
+            img = dissolve(from: image, to: img.cropped(to: image.extent), time: amount)
+        }
+        return img
+    }
+
+    /// 预设色彩链：黑白/色温/饱和对比/鲜艳/棕褐（不含暗角与颗粒）。
+    private static func colorChain(_ image: CIImage, preset: FilmPreset) -> CIImage {
+        var img = image
             if preset.mono {
                 let f = CIFilter(name: "CIPhotoEffectMono")!
                 f.setValue(img, forKey: kCIInputImageKey)
@@ -221,23 +409,6 @@ enum ImagePipeline {
                 f.setValue(preset.sepia, forKey: kCIInputIntensityKey)
                 img = f.outputImage ?? img
             }
-        }
-        if preset.vignette > 0 {
-            let e = img.extent
-            let f = CIFilter(name: "CIVignetteEffect")!
-            f.setValue(img, forKey: kCIInputImageKey)
-            f.setValue(CIVector(x: e.midX, y: e.midY), forKey: "inputCenter")
-            f.setValue(max(e.width, e.height) * 0.75, forKey: kCIInputRadiusKey)
-            f.setValue(preset.vignette, forKey: kCIInputIntensityKey)
-            f.setValue(0.5, forKey: "inputFalloff")
-            img = (f.outputImage ?? img).cropped(to: e)
-        }
-        if preset.grain > 0 {
-            img = addGrain(to: img, amount: preset.grain)
-        }
-        if amount < 1 {
-            img = dissolve(from: image, to: img.cropped(to: image.extent), time: amount)
-        }
         return img
     }
 
@@ -321,33 +492,52 @@ enum ImagePipeline {
     }
 }
 
-// MARK: - 相框绘制
+// MARK: - 相框绘制（全部代码自绘，文字致敬，不使用商标 logo 图）
 
 enum FrameRenderer {
     static func render(photo: UIImage, style: FrameStyle, aspectLabel: String,
-                       presetName: String, iso: Float, shutter: Double, focal: String) -> UIImage {
+                       presetName: String, iso: Float, shutter: Double, focal: String,
+                       modeName: String = "") -> UIImage {
         guard style != .none, photo.size.width > 0, photo.size.height > 0 else { return photo }
         let w = photo.size.width
         let shutterText = shutter >= 1 ? String(format: "%.0fs", shutter)
             : (shutter > 0 ? "1/\(Int((1.0 / shutter).rounded()))" : "--")
         let params = "\(presetName)  \(focal)  ISO \(Int(iso))  \(shutterText)"
+        let dateFmt = DateFormatter()
+        dateFmt.dateFormat = "yyyy-MM-dd"
+        let dateText = dateFmt.string(from: Date())
 
+        // border = 左右/顶边宽（afp/kodak 另有顶带），bottom = 底带高
         let border: CGFloat
+        let topBand: CGFloat
         let bottom: CGFloat
         let background: UIColor
         switch style {
+        case .kodak:
+            border = w * 0.030; topBand = w * 0.075; bottom = w * 0.145
+            background = UIColor(red: 0.05, green: 0.045, blue: 0.04, alpha: 1)
+        case .leica:
+            border = w * 0.055; topBand = border; bottom = w * 0.16
+            background = .white
+        case .hasselWide:
+            border = w * 0.035; topBand = border; bottom = w * 0.13
+            background = .white
+        case .afp:
+            border = w * 0.045; topBand = w * 0.115; bottom = w * 0.12
+            background = .white
         case .classic, .noel:
-            border = w * 0.045; bottom = w * 0.14; background = .white
+            border = w * 0.045; topBand = border; bottom = w * 0.14; background = .white
         case .params:
-            border = w * 0.018; bottom = w * 0.11; background = UIColor(white: 0.05, alpha: 1)
+            border = w * 0.018; topBand = border; bottom = w * 0.11
+            background = UIColor(white: 0.05, alpha: 1)
         case .luna:
-            border = w * 0.05; bottom = w * 0.17
+            border = w * 0.05; topBand = border; bottom = w * 0.17
             background = UIColor(red: 0.07, green: 0.09, blue: 0.08, alpha: 1)
         case .none:
             return photo
         }
 
-        let size = CGSize(width: w + border * 2, height: photo.size.height + border + bottom)
+        let size = CGSize(width: w + border * 2, height: photo.size.height + topBand + bottom)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
@@ -355,9 +545,10 @@ enum FrameRenderer {
         return renderer.image { ctx in
             background.setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
-            photo.draw(in: CGRect(x: border, y: border, width: w, height: photo.size.height))
-            let stripTop = border + photo.size.height
+            photo.draw(in: CGRect(x: border, y: topBand, width: w, height: photo.size.height))
+            let stripTop = topBand + photo.size.height
             let fontSize = max(20, w * 0.028)
+            let ink = UIColor(white: 0.15, alpha: 1)
 
             func drawCentered(_ text: String, y: CGFloat, font: UIFont, color: UIColor, kern: CGFloat = 0) {
                 let attrs: [NSAttributedString.Key: Any] = [
@@ -368,24 +559,119 @@ enum FrameRenderer {
                                         withAttributes: attrs)
             }
             func drawSides(left: String, right: String, y: CGFloat, font: UIFont,
-                           leftColor: UIColor, rightColor: UIColor) {
+                           leftColor: UIColor, rightColor: UIColor, inset: CGFloat? = nil) {
+                let x0 = inset ?? border
                 let leftAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: leftColor]
                 let rightAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: rightColor]
-                (left as NSString).draw(at: CGPoint(x: border, y: y), withAttributes: leftAttrs)
+                (left as NSString).draw(at: CGPoint(x: x0, y: y), withAttributes: leftAttrs)
                 let rw = (right as NSString).size(withAttributes: rightAttrs).width
-                (right as NSString).draw(at: CGPoint(x: size.width - border - rw, y: y),
+                (right as NSString).draw(at: CGPoint(x: size.width - x0 - rw, y: y),
                                          withAttributes: rightAttrs)
+            }
+            func drawLeft(_ text: String, x: CGFloat, y: CGFloat, font: UIFont, color: UIColor, kern: CGFloat = 0) {
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: font, .foregroundColor: color, .kern: kern,
+                ]
+                (text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
             }
 
             switch style {
+            case .kodak:
+                // 胶片齿孔：顶/底黑带各一排奶油色圆角孔
+                let holeW = w * 0.032, holeH = w * 0.020, holeGap = w * 0.052
+                let cream = UIColor(red: 0.96, green: 0.92, blue: 0.82, alpha: 1)
+                cream.setFill()
+                var hx = border + holeGap * 0.4
+                while hx + holeW <= size.width - border {
+                    for hy in [topBand * 0.30, stripTop + bottom * 0.10] {
+                        let rect = CGRect(x: hx, y: hy, width: holeW, height: holeH)
+                        UIBezierPath(roundedRect: rect, cornerRadius: holeH * 0.32).fill()
+                    }
+                    hx += holeW + holeGap
+                }
+                // 黄边线（照片上下各一条柯达黄）
+                let yellow = UIColor(red: 1.0, green: 0.78, blue: 0.05, alpha: 1)
+                yellow.setFill()
+                ctx.fill(CGRect(x: 0, y: topBand - max(3, w * 0.006), width: size.width, height: max(3, w * 0.006)))
+                ctx.fill(CGRect(x: 0, y: stripTop, width: size.width, height: max(3, w * 0.006)))
+                let titleFont = UIFont.systemFont(ofSize: fontSize * 1.05, weight: .heavy)
+                let monoFont = UIFont.monospacedSystemFont(ofSize: fontSize * 0.88, weight: .medium)
+                let y = stripTop + bottom * 0.42
+                drawSides(left: "KODAK PORTRA 400", right: params, y: y,
+                          font: titleFont, leftColor: yellow, rightColor: cream)
+                drawSides(left: "▶ 12A   \(aspectLabel)", right: dateText,
+                          y: y + fontSize * 1.35, font: monoFont,
+                          leftColor: yellow.withAlphaComponent(0.85),
+                          rightColor: cream.withAlphaComponent(0.75))
+            case .leica:
+                // 白框 + 左下红点 + 黑字
+                let red = UIColor(red: 0.89, green: 0.02, blue: 0.07, alpha: 1)
+                let dotR = fontSize * 0.52
+                let dotCenterY = stripTop + bottom * 0.52
+                red.setFill()
+                ctx.cgContext.fillEllipse(in: CGRect(x: border, y: dotCenterY - dotR,
+                                                     width: dotR * 2, height: dotR * 2))
+                let titleFont = UIFont.systemFont(ofSize: fontSize * 1.08, weight: .semibold)
+                drawLeft("Leica M9", x: border + dotR * 2 + fontSize * 0.45,
+                         y: dotCenterY - fontSize * 0.62, font: titleFont, color: ink, kern: fontSize * 0.04)
+                let monoFont = UIFont.monospacedSystemFont(ofSize: fontSize * 0.86, weight: .regular)
+                let right = "\(aspectLabel)  \(params)"
+                let rw = (right as NSString).size(withAttributes: [.font: monoFont]).width
+                drawLeft(right, x: size.width - border - rw, y: dotCenterY - fontSize * 0.55,
+                         font: monoFont, color: UIColor(white: 0.42, alpha: 1))
+            case .hasselWide:
+                // 宽幅白框：细黑内线 + 衬线标题 + 参数条
+                UIColor(white: 0.12, alpha: 1).setStroke()
+                let inner = CGRect(x: border - w * 0.008, y: topBand - w * 0.008,
+                                   width: w + w * 0.016, height: photo.size.height + w * 0.016)
+                let path = UIBezierPath(rect: inner)
+                path.lineWidth = max(1.5, w * 0.0016)
+                path.stroke()
+                let orange = UIColor(red: 1.0, green: 0.42, blue: 0.0, alpha: 1)
+                let dotR = fontSize * 0.30
+                let midY = stripTop + bottom * 0.50
+                orange.setFill()
+                ctx.cgContext.fillEllipse(in: CGRect(x: border, y: midY - dotR,
+                                                     width: dotR * 2, height: dotR * 2))
+                let serifBase = UIFont.systemFont(ofSize: fontSize * 1.02, weight: .semibold)
+                let titleFont = UIFont(descriptor: serifBase.fontDescriptor.withDesign(.serif) ?? serifBase.fontDescriptor,
+                                       size: fontSize * 1.02)
+                drawLeft("HASSELBLAD  XPan", x: border + dotR * 2 + fontSize * 0.4,
+                         y: midY - fontSize * 0.60, font: titleFont, color: ink, kern: fontSize * 0.10)
+                let monoFont = UIFont.monospacedSystemFont(ofSize: fontSize * 0.86, weight: .regular)
+                let right = "\(aspectLabel)  \(params)"
+                let rw = (right as NSString).size(withAttributes: [.font: monoFont]).width
+                drawLeft(right, x: size.width - border - rw, y: midY - fontSize * 0.55,
+                         font: monoFont, color: UIColor(white: 0.42, alpha: 1))
+            case .afp:
+                // 新闻白边：顶带蓝字 AFP + 蓝线 + 日期，底带图说式参数
+                let blue = UIColor(red: 0.0, green: 0.34, blue: 0.66, alpha: 1)
+                let titleFont = UIFont.systemFont(ofSize: fontSize * 1.55, weight: .heavy)
+                drawLeft("AFP", x: border, y: topBand * 0.16, font: titleFont, color: blue,
+                         kern: fontSize * 0.06)
+                let subFont = UIFont.systemFont(ofSize: fontSize * 0.92, weight: .semibold)
+                let afpW = ("AFP" as NSString).size(withAttributes: [.font: titleFont]).width
+                drawLeft("法新社 · 新闻纪实", x: border + afpW + fontSize * 0.7,
+                         y: topBand * 0.16 + fontSize * 0.55, font: subFont, color: ink)
+                let monoFont = UIFont.monospacedSystemFont(ofSize: fontSize * 0.88, weight: .regular)
+                let dw = (dateText as NSString).size(withAttributes: [.font: monoFont]).width
+                drawLeft(dateText, x: size.width - border - dw,
+                         y: topBand * 0.16 + fontSize * 0.55, font: monoFont,
+                         color: UIColor(white: 0.42, alpha: 1))
+                blue.setFill()
+                ctx.fill(CGRect(x: border, y: topBand - max(4, w * 0.007),
+                                width: w, height: max(4, w * 0.007)))
+                let capFont = UIFont.systemFont(ofSize: fontSize * 0.92, weight: .regular)
+                drawSides(left: "\(modeName.isEmpty ? "法新社" : modeName) · \(aspectLabel)",
+                          right: params, y: stripTop + bottom * 0.34,
+                          font: capFont, leftColor: ink,
+                          rightColor: UIColor(white: 0.42, alpha: 1))
             case .classic:
                 let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
-                let ink = UIColor(white: 0.15, alpha: 1)
                 let y = stripTop + (bottom - fontSize) / 2.2
-                drawSides(left: "HassleKam · \(aspectLabel)", right: params, y: y,
+                drawSides(left: "X相机 · \(aspectLabel)", right: params, y: y,
                           font: font, leftColor: ink, rightColor: ink)
             case .noel:
-                // 红绿小圆点一排
                 let radius = max(4, w * 0.008)
                 let spacing = max(24, w * 0.038)
                 let dotY = stripTop + bottom * 0.22
@@ -402,18 +688,18 @@ enum FrameRenderer {
                 }
                 let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
                 let y = stripTop + bottom * 0.48
-                drawSides(left: "HassleKam · \(aspectLabel)", right: params, y: y,
-                          font: font, leftColor: red, rightColor: UIColor(white: 0.15, alpha: 1))
+                drawSides(left: "X相机 · \(aspectLabel)", right: params, y: y,
+                          font: font, leftColor: red, rightColor: ink)
             case .params:
                 let font = UIFont.monospacedSystemFont(ofSize: fontSize * 0.92, weight: .medium)
                 let orange = UIColor(red: 1.0, green: 0.55, blue: 0.10, alpha: 1)
                 let y = stripTop + (bottom - fontSize) / 2.2
-                drawSides(left: "HASSLE KAM", right: params, y: y,
+                drawSides(left: "X CAMERA", right: params, y: y,
                           font: font, leftColor: orange, rightColor: .white)
                 drawCentered(aspectLabel, y: y, font: font, color: UIColor(white: 0.65, alpha: 1))
             case .luna:
                 let titleFont = UIFont.systemFont(ofSize: fontSize * 1.35, weight: .semibold)
-                drawCentered("HASSLE KAM", y: stripTop + bottom * 0.16,
+                drawCentered("X CAMERA", y: stripTop + bottom * 0.16,
                              font: titleFont, color: .white, kern: fontSize * 0.35)
                 let subFont = UIFont.systemFont(ofSize: fontSize * 0.8, weight: .regular)
                 drawCentered("\(aspectLabel)  ·  \(params)", y: stripTop + bottom * 0.58,

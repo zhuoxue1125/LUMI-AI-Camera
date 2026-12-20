@@ -32,6 +32,12 @@ final class CameraManager: NSObject, ObservableObject {
     var preset: FilmPreset = FilmPreset.all[0]
     var lut: CubeLUT?
     var lutIntensity: Double = 1
+    /// 模式颗粒量（nil = 用预设自带；0 = 关），由当前机身模式独立设置写入
+    var grainAmount: Double?
+    /// 内置模式 LUT 时在 LUT 后叠模式微调（暖调/对比）
+    var postAdjustLUT = false
+    /// 当前机身模式名（边框文字用）
+    var modeName = ""
     var aspect: AspectMode = .xpan
     var frameStyle: FrameStyle = .classic
     var mode: ShootMode = .normal
@@ -607,7 +613,8 @@ final class CameraManager: NSObject, ObservableObject {
             }
             let processed = ImagePipeline.apply(
                 ImagePipeline.crop(ci, ratio: self.aspect.ratio),
-                preset: self.preset, lut: self.lut, intensity: self.lutIntensity)
+                preset: self.preset, lut: self.lut, intensity: self.lutIntensity,
+                grain: self.grainAmount, postAdjust: self.postAdjustLUT)
             if let first = self.doubleExpFirst {
                 self.doubleExpFirst = nil
                 self.doubleExpStage = 0
@@ -740,10 +747,12 @@ final class CameraManager: NSObject, ObservableObject {
         }
         // 照片套滤镜裁切（不加相框，避免与视频不一致），嵌入配对标识后与视频存为 Live Photo
         let preset = preset, lut = lut, intensity = lutIntensity, ratio = aspect.ratio
+        let grain = grainAmount, postAdjust = postAdjustLUT
         let quality = jpegQuality
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var img = ImagePipeline.crop(ci, ratio: ratio)
-            img = ImagePipeline.apply(img, preset: preset, lut: lut, intensity: intensity)
+            img = ImagePipeline.apply(img, preset: preset, lut: lut, intensity: intensity,
+                                      grain: grain, postAdjust: postAdjust)
             guard let cg = ImagePipeline.context.createCGImage(img, from: img.extent) else {
                 Task { @MainActor in
                     self?.statusText = "Live Art 处理失败"
@@ -784,6 +793,7 @@ final class CameraManager: NSObject, ObservableObject {
                                 message: String,
                                 completion: @escaping @MainActor () -> Void) {
         let preset = preset, lut = lut, intensity = lutIntensity
+        let grain = grainAmount, postAdjust = postAdjustLUT, modeName = modeName
         let aspect = aspectOverride ?? aspect
         let frameStyle = frameStyle
         let isoV = iso, shutter = shutterSeconds, focal = lensLabel
@@ -792,7 +802,8 @@ final class CameraManager: NSObject, ObservableObject {
             var img = ci
             if !alreadyProcessed {
                 img = ImagePipeline.crop(img, ratio: aspect.ratio)
-                img = ImagePipeline.apply(img, preset: preset, lut: lut, intensity: intensity)
+                img = ImagePipeline.apply(img, preset: preset, lut: lut, intensity: intensity,
+                                          grain: grain, postAdjust: postAdjust)
             }
             if let upscaleFactor {
                 img = ImagePipeline.upscale(img, scale: upscaleFactor)
@@ -808,7 +819,8 @@ final class CameraManager: NSObject, ObservableObject {
             if applyFrame, frameStyle != .none {
                 ui = FrameRenderer.render(photo: ui, style: frameStyle, aspectLabel: aspect.rawValue,
                                           presetName: lut?.name ?? preset.name,
-                                          iso: isoV, shutter: shutter, focal: focal)
+                                          iso: isoV, shutter: shutter, focal: focal,
+                                          modeName: modeName)
             }
             var finalMessage = message
             var encoded: Data?
@@ -1119,7 +1131,8 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
                 let s = 1080 / img.extent.width
                 img = img.transformed(by: CGAffineTransform(scaleX: s, y: s))
             }
-            img = ImagePipeline.apply(img, preset: self.preset, lut: self.lut, intensity: self.lutIntensity)
+            img = ImagePipeline.apply(img, preset: self.preset, lut: self.lut, intensity: self.lutIntensity,
+                grain: self.grainAmount, postAdjust: self.postAdjustLUT)
             // 直方图 + 自动曝光读数每 0.5 秒刷新
             let t = CACurrentMediaTime()
             if t - self.lastHistogramTime > 0.5 {

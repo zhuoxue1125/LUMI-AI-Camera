@@ -1,4 +1,4 @@
-// HassleKam v2 — clean-room Hasselblad-style camera UI.
+// X相机 v1.2 — 四机身模式（柯达/徕卡/哈苏/法新社）独立预设，clean-room UI。
 // All artwork below is drawn in code (gradients, Canvas grain, shapes).
 // No third-party images, fonts or trademark assets are used.
 import SwiftUI
@@ -34,27 +34,50 @@ struct HKPalette {
     let hairline: Color
     let readoutBG: Color
     let readoutText: Color
+    let deckBG: Color       // filter strip / bottom deck wash over the leather
 }
 
-func hkPalette(for body: BodyTheme) -> HKPalette {
-    switch body {
-    case .xpan:
+func hkPalette(for mode: XCamMode) -> HKPalette {
+    switch mode {
+    case .kodak: // 黄黑
         return HKPalette(
-            bodyTop: Color(hk: 0x232427), bodyBottom: Color(hk: 0x101112),
-            plateTop: Color(hk: 0xE8E9EA), plateMid: Color(hk: 0xB9BBBD), plateBottom: Color(hk: 0x83868A),
-            plateText: Color(hk: 0x1C1D1F), bodyText: Color(hk: 0xD9D7D0),
-            dimText: Color(hk: 0x8E8C86), accent: Color(hk: 0xFF6A00),
+            bodyTop: Color(hk: 0x26241F), bodyBottom: Color(hk: 0x121110),
+            plateTop: Color(hk: 0xFFD23F), plateMid: Color(hk: 0xF2B705), plateBottom: Color(hk: 0xC78F00),
+            plateText: Color(hk: 0x1C1A12), bodyText: Color(hk: 0xF5EED8),
+            dimText: Color(hk: 0xA79E88), accent: Color(hk: 0xE31837),
             hairline: Color.white.opacity(0.14),
-            readoutBG: Color(hk: 0x0B0C0D), readoutText: Color(hk: 0xFFB25E)
+            readoutBG: Color(hk: 0x141310), readoutText: Color(hk: 0xFFD23F),
+            deckBG: Color.black.opacity(0.30)
         )
-    case .x2d:
+    case .leica: // 黑银红点
         return HKPalette(
-            bodyTop: Color(hk: 0x55614F), bodyBottom: Color(hk: 0x39443A),
-            plateTop: Color(hk: 0x6B7862), plateMid: Color(hk: 0x4E5B4A), plateBottom: Color(hk: 0x333E33),
+            bodyTop: Color(hk: 0x232427), bodyBottom: Color(hk: 0x0E0F10),
+            plateTop: Color(hk: 0xECEDEF), plateMid: Color(hk: 0xB9BBBD), plateBottom: Color(hk: 0x83868A),
+            plateText: Color(hk: 0x1C1D1F), bodyText: Color(hk: 0xE8E6E0),
+            dimText: Color(hk: 0x8E8C86), accent: Color(hk: 0xE30613),
+            hairline: Color.white.opacity(0.14),
+            readoutBG: Color(hk: 0x0B0C0D), readoutText: Color(hk: 0xFFFFFF),
+            deckBG: Color.black.opacity(0.30)
+        )
+    case .hassel: // 苔绿 / 炭黑
+        return HKPalette(
+            bodyTop: Color(hk: 0x55614F), bodyBottom: Color(hk: 0x333E33),
+            plateTop: Color(hk: 0x6B7862), plateMid: Color(hk: 0x4E5B4A), plateBottom: Color(hk: 0x2C362C),
             plateText: Color(hk: 0xEFEAD9), bodyText: Color(hk: 0xEFEAD9),
             dimText: Color(hk: 0xA9B39E), accent: Color(hk: 0xFF6A00),
             hairline: Color.white.opacity(0.16),
-            readoutBG: Color(hk: 0x141A14), readoutText: Color(hk: 0xFFB25E)
+            readoutBG: Color(hk: 0x141A14), readoutText: Color(hk: 0xFFB25E),
+            deckBG: Color.black.opacity(0.28)
+        )
+    case .afp: // 白蓝新闻机身
+        return HKPalette(
+            bodyTop: Color(hk: 0xF2F5F8), bodyBottom: Color(hk: 0xD7E0EA),
+            plateTop: Color(hk: 0xFFFFFF), plateMid: Color(hk: 0xE3ECF5), plateBottom: Color(hk: 0xB9CCDF),
+            plateText: Color(hk: 0x0B2A4A), bodyText: Color(hk: 0x14243A),
+            dimText: Color(hk: 0x5A6B7D), accent: Color(hk: 0x0057A8),
+            hairline: Color.black.opacity(0.14),
+            readoutBG: Color(hk: 0x0B2A4A), readoutText: Color(hk: 0xFFFFFF),
+            deckBG: Color.white.opacity(0.45)
         )
     }
 }
@@ -384,7 +407,7 @@ struct ShutterButton: View {
                     .offset(y: -37)
                     .rotationEffect(.degrees(Double(i) * 7.5))
             }
-            Circle().fill(RadialGradient(colors: [Color(hk: 0xFF8A2A), palette.accent, Color(hk: 0xC24E00)],
+            Circle().fill(RadialGradient(colors: [palette.accent.opacity(0.75), palette.accent, Color.black.opacity(0.45)],
                                          center: .init(x: 0.38, y: 0.32), startRadius: 2, endRadius: 34))
                 .frame(width: 60, height: 60)
                 .overlay(Circle().stroke(Color.black.opacity(0.45), lineWidth: 1))
@@ -486,21 +509,36 @@ final class VolumeShutterMonitor: NSObject, ObservableObject {
     }
 }
 
-/// Synthesized mechanical shutter click (generated WAV, no audio asset).
+/// Per-mode shutter sounds: real wav recordings embedded in XCamData
+/// (Kodak wind-on / Leica crisp / Hasselblad mirror slap; AFP borrows Leica).
+/// Falls back to a synthesized click if decoding ever fails.
 final class ShutterSound {
     static let shared = ShutterSound()
-    private var player: AVAudioPlayer?
+    private var players: [String: AVAudioPlayer] = [:]
+    private var fallback: AVAudioPlayer?
     private init() {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("hasslekam_click.wav")
+        for mode in XCamMode.allCases {
+            if let data = XCamAssets.shutterWAV(key: mode.rawValue),
+               let player = try? AVAudioPlayer(data: data) {
+                player.prepareToPlay()
+                players[mode.rawValue] = player
+            }
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("xcam_click.wav")
         if !FileManager.default.fileExists(atPath: url.path) {
             try? Self.makeClickWAV().write(to: url)
         }
-        player = try? AVAudioPlayer(contentsOf: url)
-        player?.prepareToPlay()
+        fallback = try? AVAudioPlayer(contentsOf: url)
+        fallback?.prepareToPlay()
     }
-    func play() {
-        player?.currentTime = 0
-        player?.play()
+    func play(mode: XCamMode) {
+        if let player = players[mode.rawValue] {
+            player.currentTime = 0
+            player.play()
+        } else {
+            fallback?.currentTime = 0
+            fallback?.play()
+        }
     }
     private static func makeClickWAV() -> Data {
         let sampleRate = 44100
@@ -515,7 +553,6 @@ final class ShutterSound {
         for i in 0..<frames {
             let t = Double(i) / Double(sampleRate)
             var v = 0.0
-            // curtain-open click at t=0, curtain-close click at t=0.055
             for start in [0.0, 0.055] where t >= start {
                 let dt = t - start
                 v += noise() * exp(-dt * 260) * 0.85
@@ -536,7 +573,7 @@ final class ShutterSound {
         append32(UInt32(sampleRate)); append32(UInt32(sampleRate * 2)); append16(2); append16(16)
         data.append("data".data(using: .ascii)!)
         append32(byteCount)
-        for s in samples { var x = s.littleEndian; data.append(Data(bytes: &x, count: 2)) }
+        for sample in samples { var x = sample.littleEndian; data.append(Data(bytes: &x, count: 2)) }
         return data
     }
 }
@@ -544,91 +581,115 @@ final class ShutterSound {
 // MARK: - Drawn camera body illustration (picker cards)
 
 struct BodyIllustration: View {
-    let theme: BodyTheme
+    let theme: XCamMode
     let palette: HKPalette
+    var height: CGFloat = 150
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 18)
-                .fill(LinearGradient(colors: [palette.bodyTop, palette.bodyBottom],
-                                     startPoint: .top, endPoint: .bottom))
-            // top plate strip
-            VStack(spacing: 0) {
-                ZStack {
-                    LinearGradient(colors: [palette.plateTop, palette.plateMid, palette.plateBottom],
-                                   startPoint: .top, endPoint: .bottom)
-                    HStack {
-                        if theme == .x2d {
-                            Text("H")
-                                .font(.system(size: 17, weight: .bold, design: .serif))
-                                .foregroundColor(palette.plateText)
-                                .frame(width: 26, height: 26)
-                                .overlay(Circle().stroke(palette.plateText.opacity(0.7), lineWidth: 1.2))
-                        }
-                        EngravedLabel(text: theme == .xpan ? "HASSLE KAM  XPAN" : "HASSLE KAM  X2D II",
-                                      size: 10, color: palette.plateText, tracking: 2.4)
-                        Spacer()
-                        // drawn dials on the plate
-                        ForEach(0..<(theme == .x2d ? 2 : 1), id: \.self) { _ in
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let lensD = min(w * 0.46, h * 0.72)
+            ZStack {
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(LinearGradient(colors: [palette.bodyTop, palette.bodyBottom],
+                                         startPoint: .top, endPoint: .bottom))
+                // top plate strip
+                VStack(spacing: 0) {
+                    ZStack {
+                        LinearGradient(colors: [palette.plateTop, palette.plateMid, palette.plateBottom],
+                                       startPoint: .top, endPoint: .bottom)
+                        HStack(spacing: 6) {
+                            badge
+                            EngravedLabel(text: theme.englishName, size: theme == .hassel ? 9 : 11,
+                                          color: palette.plateText, tracking: 2.0)
+                            Spacer()
+                            // drawn dial on the plate
                             ZStack {
                                 Circle().fill(Color(hk: 0x1B1C1E))
                                 ForEach(0..<24, id: \.self) { i in
                                     Rectangle().fill(Color.white.opacity(0.5))
-                                        .frame(width: 1, height: 3.4)
-                                        .offset(y: -11)
+                                        .frame(width: 1, height: 3.2)
+                                        .offset(y: -10)
                                         .rotationEffect(.degrees(Double(i) * 15))
                                 }
-                                Circle().fill(Color(hk: 0xC9CBCD)).frame(width: 12, height: 12)
+                                Circle().fill(Color(hk: 0xC9CBCD)).frame(width: 11, height: 11)
                             }
-                            .frame(width: 27, height: 27)
+                            .frame(width: 25, height: 25)
+                            Circle().fill(palette.accent).frame(width: 12, height: 12)
+                                .overlay(Circle().stroke(Color.black.opacity(0.4), lineWidth: 1))
                         }
-                        Circle().fill(palette.accent).frame(width: 13, height: 13)
-                            .overlay(Circle().stroke(Color.black.opacity(0.4), lineWidth: 1))
+                        .padding(.horizontal, 10)
                     }
-                    .padding(.horizontal, 14)
+                    .frame(height: h * 0.27)
+                    if theme == .kodak || theme == .afp {
+                        Rectangle().fill(theme == .kodak ? Color(hk: 0xE31837) : Color(hk: 0x0057A8))
+                            .frame(height: 3)
+                    }
+                    Spacer()
                 }
-                .frame(height: 42)
-                Spacer()
-            }
-            // lens: concentric drawn rings, offset like a real body
-            ZStack {
-                Circle().fill(Color(hk: 0x141516)).frame(width: 118, height: 118)
-                Circle().stroke(Color.white.opacity(0.20), lineWidth: 1).frame(width: 118, height: 118)
-                ForEach(0..<60, id: \.self) { i in
-                    Rectangle().fill(Color.white.opacity(0.30))
-                        .frame(width: 1, height: 5)
-                        .offset(y: -53)
-                        .rotationEffect(.degrees(Double(i) * 6))
+                // lens: concentric drawn rings
+                ZStack {
+                    Circle().fill(Color(hk: 0x141516)).frame(width: lensD, height: lensD)
+                    Circle().stroke(Color.white.opacity(0.20), lineWidth: 1).frame(width: lensD, height: lensD)
+                    ForEach(0..<60, id: \.self) { i in
+                        Rectangle().fill(Color.white.opacity(0.30))
+                            .frame(width: 1, height: lensD * 0.045)
+                            .offset(y: -lensD * 0.45)
+                            .rotationEffect(.degrees(Double(i) * 6))
+                    }
+                    Circle().fill(LinearGradient(colors: [Color(hk: 0x33363A), Color(hk: 0x101214)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: lensD * 0.75, height: lensD * 0.75)
+                    Circle().fill(RadialGradient(colors: [Color(hk: 0x2E4A5E), Color(hk: 0x0A1218), Color.black],
+                                                 center: .init(x: 0.38, y: 0.34), startRadius: 2, endRadius: lensD * 0.3))
+                        .frame(width: lensD * 0.53, height: lensD * 0.53)
+                    Circle().fill(Color.white.opacity(0.28)).frame(width: lensD * 0.11, height: lensD * 0.11)
+                        .offset(x: -lensD * 0.12, y: -lensD * 0.14).blur(radius: 2)
+                    Text(theme == .hassel ? "45" : (theme == .leica ? "35" : "50"))
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundColor(Color.white.opacity(0.75))
+                        .offset(y: lensD * 0.40)
                 }
-                Circle().fill(LinearGradient(colors: [Color(hk: 0x33363A), Color(hk: 0x101214)],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 88, height: 88)
-                Circle().fill(RadialGradient(colors: [Color(hk: 0x2E4A5E), Color(hk: 0x0A1218), Color.black],
-                                             center: .init(x: 0.38, y: 0.34), startRadius: 2, endRadius: 34))
-                    .frame(width: 62, height: 62)
-                Circle().fill(Color.white.opacity(0.28)).frame(width: 13, height: 13)
-                    .offset(x: -14, y: -16).blur(radius: 2)
-                Text(theme == .xpan ? "45" : "55")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundColor(Color.white.opacity(0.75))
-                    .offset(y: 47)
-            }
-            .offset(x: theme == .xpan ? -38 : -30, y: 16)
-            // grip ridges
-            VStack(spacing: 5) {
-                ForEach(0..<7, id: \.self) { _ in
-                    Capsule().fill(Color.black.opacity(0.35)).frame(width: 34, height: 3)
+                .position(x: w * 0.36, y: h * 0.63)
+                // grip ridges
+                VStack(spacing: 4) {
+                    ForEach(0..<6, id: \.self) { _ in
+                        Capsule().fill(Color.black.opacity(theme == .afp ? 0.18 : 0.35))
+                            .frame(width: w * 0.16, height: 3)
+                    }
                 }
+                .position(x: w * 0.86, y: h * 0.66)
+                ScrewView(angle: 24).position(x: 12, y: h - 12)
+                ScrewView(angle: 71).position(x: w - 12, y: h - 12)
             }
-            .offset(x: 118, y: 26)
-            // red index dot + screws
-            Circle().fill(Color(hk: 0xC8102E)).frame(width: 7, height: 7)
-                .offset(x: 62, y: -38)
-            ScrewView(angle: 24).offset(x: -146, y: 62)
-            ScrewView(angle: 71).offset(x: 146, y: 62)
         }
-        .frame(height: 196)
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.14), lineWidth: 1))
+        .frame(height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.14), lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private var badge: some View {
+        switch theme {
+        case .kodak:
+            Text("K").font(.system(size: 13, weight: .heavy))
+                .foregroundColor(Color(hk: 0xE31837))
+                .frame(width: 22, height: 22)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.85)))
+        case .leica:
+            Circle().fill(Color(hk: 0xE30613)).frame(width: 17, height: 17)
+                .overlay(Circle().stroke(Color.black.opacity(0.25), lineWidth: 0.8))
+        case .hassel:
+            Text("H").font(.system(size: 13, weight: .bold, design: .serif))
+                .foregroundColor(palette.plateText)
+                .frame(width: 22, height: 22)
+                .overlay(Circle().stroke(palette.plateText.opacity(0.7), lineWidth: 1.2))
+        case .afp:
+            Text("AFP").font(.system(size: 10, weight: .heavy))
+                .foregroundColor(.white)
+                .padding(.horizontal, 5).frame(height: 20)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Color(hk: 0x0057A8)))
+        }
     }
 }
 
@@ -642,13 +703,13 @@ struct SplashView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             VStack(spacing: 18) {
-                metalText("H", size: 118, weight: .bold, design: .serif, tracking: 0)
-                metalText("HASSLE KAM", size: 27, weight: .semibold, design: .default, tracking: 9)
+                metalText("X", size: 118, weight: .bold, design: .serif, tracking: 0)
+                metalText("X 相 机", size: 27, weight: .semibold, design: .default, tracking: 9)
                 Rectangle()
                     .fill(LinearGradient(colors: [.clear, Color(hk: 0xFF6A00), .clear],
                                          startPoint: .leading, endPoint: .trailing))
                     .frame(width: lineWidth, height: 1.2)
-                Text("XPAN  ·  X2D II")
+                Text("柯达 · 徕卡 · 哈苏 · 法新社")
                     .font(.system(size: 11, weight: .medium))
                     .tracking(5)
                     .foregroundColor(Color.white.opacity(0.55))
@@ -698,32 +759,28 @@ struct ContentView: View {
     private enum Phase { case splash, picker, camera }
     @State private var phase: Phase = .splash
 
-    // Persisted selections (own keys, mapped to model enums below)
-    @AppStorage("hk.body") private var bodyKey = "xpan"
-    @AppStorage("hk.aspect") private var aspectKey = "xpan"
-    @AppStorage("hk.mode") private var modeKey = "normal"
-    @AppStorage("hk.frame") private var frameKey = "classic"
+    // 当前机身模式 + 该模式独立设置（每模式一份 ModeSettings，UserDefaults 按模式存）
+    @AppStorage("xcam.currentMode") private var currentModeKey = "kodak"
+    @State private var settings = ModeSettings.load(for: .kodak)
+
+    // 全局设置（不随模式变）
     @AppStorage("hk.grid") private var gridMode = 1          // 0 off, 1 thirds, 2 golden
     @AppStorage("hk.level") private var showLevel = true
     @AppStorage("hk.histogram") private var showHistogram = false
     @AppStorage("hk.volumeShutter") private var volumeShutter = false
     @AppStorage("hk.timer") private var timerSeconds = 0
-    @AppStorage("hk.presetId") private var presetId = ""
     @AppStorage("hk.peaking") private var peaking = false
     @AppStorage("hk.zebra") private var zebra = false
     @AppStorage("hk.proRAW") private var useProRAWStored = false
     @AppStorage("hk.heif") private var useHEIFStored = true
     @AppStorage("hk.jpegQuality") private var jpegQualityStored = 0.92
-    @AppStorage("hk.lutIntensity") private var lutIntensity = 1.0
 
     @State private var showPro = false
     @State private var showSettings = false
     @State private var showGallery = false
     @State private var importingLUT = false
     @State private var luts: [CubeLUT] = []
-    @State private var selectedLUTId: String? = nil
     @State private var logOn = false
-    @State private var presetBeforeLog = ""
     @State private var focusPoint: CGPoint? = nil
     @State private var focusScale: CGFloat = 1.6
     @State private var intervalCount = 10
@@ -732,44 +789,30 @@ struct ContentView: View {
     @State private var manualFocusValue = 0.5
     @State private var splashToken = 0
 
-    // Fixed option lists (contract cases, in display order)
-    private let bodies: [BodyTheme] = [.xpan, .x2d]
-    private let aspects: [AspectMode] = [.xpan, .x2d, .wide]
+    private let bodies: [XCamMode] = [.kodak, .leica, .hassel, .afp]
+    private let aspects: [AspectMode] = [.film32, .x2d, .wide, .xpan, .square]
     private let modes: [ShootMode] = [.normal, .hq, .hqRaw, .up, .fast, .night, .live, .doubleExp, .pano]
-    private let frameStyles: [FrameStyle] = [.none, .classic, .params, .luna, .noel]
+    private let frameStyles: [FrameStyle] = [.kodak, .leica, .hasselWide, .afp, .classic, .params, .luna, .noel, .none]
 
-    private var bodyTheme: BodyTheme { bodyKey == "x2d" ? .x2d : .xpan }
-    private var palette: HKPalette { hkPalette(for: bodyTheme) }
-    private var aspect: AspectMode {
-        switch aspectKey { case "x2d": return .x2d; case "wide": return .wide; default: return .xpan }
-    }
-    private var shootMode: ShootMode {
-        switch modeKey {
-        case "hq": return .hq
-        case "hqRaw": return .hqRaw
-        case "up": return .up
-        case "fast": return .fast
-        case "night": return .night
-        case "live": return .live
-        case "doubleExp": return .doubleExp
-        case "pano": return .pano
-        default: return .normal
-        }
-    }
-    private var frameStyle: FrameStyle {
-        switch frameKey {
-        case "none": return .none
-        case "params": return .params
-        case "luna": return .luna
-        case "noel": return .noel
-        default: return .classic
-        }
-    }
+    private var xcamMode: XCamMode { XCamMode(rawValue: currentModeKey) ?? .kodak }
+    private var palette: HKPalette { hkPalette(for: xcamMode) }
+    private var aspect: AspectMode { AspectMode.fromStorageKey(settings.aspectKey) ?? .film32 }
+    private var shootMode: ShootMode { ShootMode.fromStorageKey(settings.shootModeKey) ?? .normal }
+    /// 设置里选中的边框样式（frameOn=false 时成片不加框，但样式仍记住）
+    private var frameStyle: FrameStyle { FrameStyle.fromStorageKey(settings.frameKey) ?? .classic }
     private var modeIndex: Int { modes.firstIndex(of: shootMode) ?? 0 }
+    private var bodyIndex: Int { bodies.firstIndex(of: xcamMode) ?? 0 }
     private var aspectIndex: Int { aspects.firstIndex(of: aspect) ?? 0 }
     private var currentPresetName: String {
         if logOn { return "Log" }
-        if let id = selectedLUTId, let lut = luts.first(where: { $0.id == id }) { return lut.name }
+        if settings.lutChoice.hasPrefix("builtin:"),
+           let m = XCamMode(rawValue: String(settings.lutChoice.dropFirst("builtin:".count))) {
+            return m.lutName
+        }
+        if settings.lutChoice.hasPrefix("imported:") {
+            let id = String(settings.lutChoice.dropFirst("imported:".count))
+            if let lut = luts.first(where: { $0.id == id }) { return lut.name }
+        }
         return camera.preset.name
     }
 
@@ -787,8 +830,8 @@ struct ContentView: View {
             }
         }
         .onAppear {
-            applyStoredConfig()
             loadStoredLUTs()
+            applyStoredConfig()
             camera.start()
             volumeMonitor.enabled = volumeShutter
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
@@ -813,99 +856,142 @@ struct ContentView: View {
         }
     }
 
-    // MARK: config sync
+    // MARK: config sync（四模式独立预设）
 
     private func applyStoredConfig() {
-        camera.aspect = aspect
-        camera.mode = shootMode
-        camera.frameStyle = frameStyle
+        settings = ModeSettings.load(for: xcamMode)
         camera.showPeaking = peaking
         camera.showZebra = zebra
         camera.useProRAW = useProRAWStored
         camera.useHEIF = useHEIFStored
         camera.jpegQuality = jpegQualityStored
-        camera.lutIntensity = lutIntensity
-        if let p = FilmPreset.all.first(where: { $0.id == presetId }) {
-            camera.preset = p
-        } else if let first = FilmPreset.all.first {
-            camera.preset = first
-            presetId = first.id
-        }
+        applySettingsToCamera()
+        // 相机设备异步就绪，EV 稍后再补一次
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { camera.applyExposure() }
     }
 
-    private func setBody(_ b: BodyTheme, enterCamera: Bool) {
-        bodyKey = (b == .x2d) ? "x2d" : "xpan"
-        // Each body wakes up in its native frame.
-        setAspect(b == .x2d ? .x2d : .xpan)
+    /// 把当前模式 settings 全部写进 CameraManager（预览与成片同源）。
+    private func applySettingsToCamera() {
+        camera.aspect = aspect
+        camera.mode = shootMode
+        camera.frameStyle = settings.frameOn ? frameStyle : .none
+        camera.lutIntensity = settings.lutIntensity
+        camera.evBias = Float(settings.evBias)
+        camera.grainAmount = settings.grainOn ? settings.grainAmount : 0
+        camera.modeName = xcamMode.name
+        if !logOn {
+            if settings.lutChoice.hasPrefix("builtin:"),
+               let m = XCamMode(rawValue: String(settings.lutChoice.dropFirst("builtin:".count))),
+               let lut = m.builtinLUT {
+                camera.lut = lut
+                camera.preset = xcamMode.companionPreset
+                camera.postAdjustLUT = true
+            } else if settings.lutChoice.hasPrefix("imported:") {
+                let id = String(settings.lutChoice.dropFirst("imported:".count))
+                if let lut = luts.first(where: { $0.id == id }) {
+                    camera.lut = lut
+                    camera.preset = xcamMode.companionPreset
+                    camera.postAdjustLUT = false
+                } else {
+                    // 导入文件不见了：回退模式 LUT，不改用户保存的选择
+                    camera.lut = xcamMode.builtinLUT
+                    camera.preset = xcamMode.companionPreset
+                    camera.postAdjustLUT = true
+                }
+            } else {
+                camera.lut = nil
+                camera.postAdjustLUT = false
+                camera.preset = FilmPreset.all.first(where: { $0.id == settings.presetId })
+                    ?? xcamMode.companionPreset
+            }
+        }
+        camera.applyExposure()
+    }
+
+    /// 改当前模式设置：落盘 + 同步相机，一处入口防漏。
+    private func updateSettings(_ mutate: (inout ModeSettings) -> Void) {
+        var next = settings
+        mutate(&next)
+        settings = next
+        next.save(for: xcamMode)
+        applySettingsToCamera()
+    }
+
+    /// 切机身模式：先把当前模式（含实时 EV）存好，再载入目标模式自己的设置。
+    private func setBody(_ mode: XCamMode, enterCamera: Bool) {
+        if mode != xcamMode {
+            var outgoing = settings
+            outgoing.evBias = Double(camera.evBias)
+            outgoing.save(for: xcamMode)
+            currentModeKey = mode.rawValue
+            settings = ModeSettings.load(for: mode)
+            logOn = false
+            applySettingsToCamera()
+            camera.statusText = "\(mode.name) · \(mode.lutName)"
+        }
         if enterCamera {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             withAnimation(.easeInOut(duration: 0.4)) { phase = .camera }
             if showLevel { level.start() }
+        } else {
+            UISelectionFeedbackGenerator().selectionChanged()
         }
     }
     private func setAspect(_ a: AspectMode) {
-        aspectKey = (a == .x2d) ? "x2d" : (a == .wide ? "wide" : "xpan")
-        camera.aspect = a
+        updateSettings { $0.aspectKey = a.storageKey }
     }
     private func setMode(_ m: ShootMode) {
-        switch m {
-        case .normal: modeKey = "normal"
-        case .hq: modeKey = "hq"
-        case .hqRaw: modeKey = "hqRaw"
-        case .up: modeKey = "up"
-        case .fast: modeKey = "fast"
-        case .night: modeKey = "night"
-        case .live: modeKey = "live"
-        case .doubleExp: modeKey = "doubleExp"
-        case .pano: modeKey = "pano"
-        }
-        camera.mode = m
+        updateSettings { $0.shootModeKey = m.storageKey }
     }
     private func setFrameStyle(_ f: FrameStyle) {
-        switch f {
-        case .none: frameKey = "none"
-        case .classic: frameKey = "classic"
-        case .params: frameKey = "params"
-        case .luna: frameKey = "luna"
-        case .noel: frameKey = "noel"
+        updateSettings {
+            $0.frameKey = f.storageKey
+            $0.frameOn = f != .none
         }
-        camera.frameStyle = f
     }
-    private func selectPreset(_ p: FilmPreset) {
+    private func selectPreset(_ preset: FilmPreset) {
         logOn = false
-        selectedLUTId = nil
-        camera.lut = nil
-        camera.preset = p
-        presetId = p.id
+        updateSettings {
+            $0.lutChoice = "none"
+            $0.presetId = preset.id
+        }
         UISelectionFeedbackGenerator().selectionChanged()
     }
     private func selectLUT(_ lut: CubeLUT) {
         logOn = false
-        selectedLUTId = lut.id
-        camera.lut = lut
+        updateSettings { $0.lutChoice = "imported:\(lut.id)" }
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+    private func selectBuiltinLUT(_ mode: XCamMode) {
+        logOn = false
+        updateSettings { $0.lutChoice = "builtin:\(mode.rawValue)" }
         UISelectionFeedbackGenerator().selectionChanged()
     }
     private func setLog(_ on: Bool) {
         logOn = on
         if on {
-            presetBeforeLog = presetId
-            selectedLUTId = nil
             camera.lut = nil
-            // Flat "Log" look: prefer a preset that names itself log/flat.
+            camera.postAdjustLUT = false
             let flat = FilmPreset.all.first(where: {
                 $0.id.lowercased().contains("log") || $0.name.lowercased().contains("log")
                     || $0.name.contains("平坦")
             }) ?? FilmPreset.all.last
             if let flat { camera.preset = flat }
-        } else if let p = FilmPreset.all.first(where: { $0.id == presetBeforeLog }) {
-            camera.preset = p
-            presetId = p.id
+        } else {
+            applySettingsToCamera()
         }
+    }
+    private func resetCurrentMode() {
+        settings = xcamMode.defaultSettings
+        settings.save(for: xcamMode)
+        logOn = false
+        applySettingsToCamera()
+        camera.statusText = "\(xcamMode.name)模式已恢复默认预设"
     }
 
     private func doCapture() {
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-        ShutterSound.shared.play()
+        ShutterSound.shared.play(mode: xcamMode)
         camera.capture(timerSeconds: timerSeconds)
     }
 
@@ -919,56 +1005,70 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Picker (body + shoot mode)
+    // MARK: - Picker（四机身卡 + 拍摄模式）
 
     private var pickerView: some View {
         ZStack {
-            LeatherView(palette: hkPalette(for: .xpan)).ignoresSafeArea()
+            LeatherView(palette: hkPalette(for: .leica)).ignoresSafeArea()
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
-                        EngravedLabel(text: "HASSLE KAM", size: 13, color: Color(hk: 0xD9D7D0), tracking: 5)
-                        Text("选择机身")
-                            .font(.system(size: 30, weight: .bold, design: .serif))
+                        EngravedLabel(text: "X CAMERA", size: 13, color: Color(hk: 0xD9D7D0), tracking: 5)
+                        Text("X相机 · 选择机身")
+                            .font(.system(size: 28, weight: .bold, design: .serif))
                             .foregroundColor(.white)
-                        EngravedLabel(text: "SELECT BODY · TAP TO SHOOT", size: 9,
-                                      color: Color(hk: 0x8E8C86), tracking: 2.6)
+                        EngravedLabel(text: "柯达 · 徕卡 · 哈苏 · 法新社 — 每台独立预设",
+                                      size: 10, color: Color(hk: 0xA9A79F), tracking: 1.6)
                     }
-                    .padding(.top, 26)
+                    .padding(.top, 24)
 
-                    ForEach(bodies, id: \.self) { b in
-                        Button { setBody(b, enterCamera: true) } label: {
-                            VStack(alignment: .leading, spacing: 10) {
-                                BodyIllustration(theme: b, palette: hkPalette(for: b))
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(b == .xpan ? "XPAN" : "X2D II")
-                                        .font(.system(size: 21, weight: .bold, design: .serif))
-                                        .foregroundColor(.white)
-                                    Text(b == .xpan ? "极简 · 65:24 宽幅" : "苔绿 · 双拨轮 · 橙色快门")
-                                        .font(.system(size: 12))
-                                        .foregroundColor(Color(hk: 0xA9A79F))
-                                    Spacer()
-                                    if bodyTheme == b {
-                                        Circle().fill(Color(hk: 0xFF6A00)).frame(width: 9, height: 9)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                        GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                        ForEach(bodies, id: \.self) { mode in
+                            let modePalette = hkPalette(for: mode)
+                            Button { setBody(mode, enterCamera: true) } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    BodyIllustration(theme: mode, palette: modePalette, height: 118)
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text(mode.name)
+                                            .font(.system(size: 18, weight: .bold, design: .serif))
+                                            .foregroundColor(.white)
+                                        if xcamMode == mode {
+                                            Circle().fill(modePalette.accent).frame(width: 8, height: 8)
+                                        }
+                                        Spacer()
+                                        Text(mode.englishName)
+                                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                            .foregroundColor(Color(hk: 0x8E8C86))
                                     }
+                                    Text(mode.tagline)
+                                        .font(.system(size: 11.5))
+                                        .foregroundColor(Color(hk: 0xA9A79F))
+                                        .lineLimit(1)
+                                    Text(mode.desc)
+                                        .font(.system(size: 10.5))
+                                        .foregroundColor(Color(hk: 0x7E7C74))
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                        .frame(minHeight: 28, alignment: .topLeading)
                                 }
+                                .padding(10)
+                                .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.045)))
+                                .overlay(RoundedRectangle(cornerRadius: 20)
+                                    .stroke(xcamMode == mode ? modePalette.accent : Color.white.opacity(0.10),
+                                            lineWidth: xcamMode == mode ? 1.8 : 1))
                             }
-                            .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 22).fill(Color.white.opacity(0.045)))
-                            .overlay(RoundedRectangle(cornerRadius: 22)
-                                .stroke(bodyTheme == b ? Color(hk: 0xFF6A00) : Color.white.opacity(0.10),
-                                        lineWidth: bodyTheme == b ? 1.6 : 1))
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
                         EngravedLabel(text: "SHOOTING MODE", size: 9, color: Color(hk: 0x8E8C86), tracking: 2.6)
-                        Text("拍摄模式")
-                            .font(.system(size: 20, weight: .bold, design: .serif))
+                        Text("拍摄模式（随当前机身独立记忆）")
+                            .font(.system(size: 18, weight: .bold, design: .serif))
                             .foregroundColor(.white)
                     }
-                    .padding(.top, 6)
+                    .padding(.top, 4)
 
                     VStack(spacing: 0) {
                         ForEach(Array(modes.enumerated()), id: \.offset) { pair in
@@ -980,7 +1080,7 @@ struct ContentView: View {
                                 HStack(spacing: 14) {
                                     Image(systemName: m.symbol)
                                         .font(.system(size: 17, weight: .medium))
-                                        .foregroundColor(shootMode == m ? Color(hk: 0xFF6A00) : Color(hk: 0xCFCdc6))
+                                        .foregroundColor(shootMode == m ? palette.accent : Color(hk: 0xCFCdc6))
                                         .frame(width: 30)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(m.name)
@@ -993,7 +1093,7 @@ struct ContentView: View {
                                     }
                                     Spacer()
                                     if shootMode == m {
-                                        Rectangle().fill(Color(hk: 0xFF6A00)).frame(width: 3, height: 30)
+                                        Rectangle().fill(palette.accent).frame(width: 3, height: 30)
                                     }
                                 }
                                 .padding(.vertical, 11)
@@ -1011,10 +1111,10 @@ struct ContentView: View {
                     .background(RoundedRectangle(cornerRadius: 18).fill(Color.white.opacity(0.04)))
                     .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.09), lineWidth: 1))
 
-                    Button { setBody(bodyTheme, enterCamera: true) } label: {
+                    Button { setBody(xcamMode, enterCamera: true) } label: {
                         HStack(spacing: 10) {
-                            Circle().fill(Color(hk: 0xFF6A00)).frame(width: 12, height: 12)
-                            EngravedLabel(text: "进入取景", size: 14, color: .white, tracking: 4)
+                            Circle().fill(palette.accent).frame(width: 12, height: 12)
+                            EngravedLabel(text: "以\(xcamMode.name)进入取景", size: 14, color: .white, tracking: 3)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 16)
@@ -1024,7 +1124,7 @@ struct ContentView: View {
                     .buttonStyle(.plain)
                     .padding(.bottom, 30)
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 18)
             }
         }
     }
@@ -1045,24 +1145,41 @@ struct ContentView: View {
         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: showPro)
     }
 
-    // Top plate: brand engraving, readout window, mechanical dial(s).
+    // Top plate: mode brand engraving, readout window, body + shoot-mode dials.
     private var topPlate: some View {
         ZStack {
             MetalPlateView(palette: palette)
-            HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .center, spacing: 6) {
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 7) {
-                        if bodyTheme == .x2d {
+                    HStack(spacing: 6) {
+                        if xcamMode == .leica {
+                            Circle().fill(Color(hk: 0xE30613)).frame(width: 15, height: 15)
+                                .overlay(Circle().stroke(Color.black.opacity(0.25), lineWidth: 0.8))
+                        } else if xcamMode == .hassel {
                             Text("H")
-                                .font(.system(size: 15, weight: .bold, design: .serif))
+                                .font(.system(size: 13, weight: .bold, design: .serif))
                                 .foregroundColor(palette.plateText)
-                                .frame(width: 24, height: 24)
+                                .frame(width: 21, height: 21)
                                 .overlay(Circle().stroke(palette.plateText.opacity(0.75), lineWidth: 1.2))
+                        } else if xcamMode == .kodak {
+                            Text("K")
+                                .font(.system(size: 13, weight: .heavy))
+                                .foregroundColor(Color(hk: 0xE31837))
+                                .frame(width: 21, height: 21)
+                                .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.9)))
+                        } else {
+                            Text("AFP")
+                                .font(.system(size: 9, weight: .heavy))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 4).frame(height: 19)
+                                .background(RoundedRectangle(cornerRadius: 4).fill(Color(hk: 0x0057A8)))
                         }
-                        EngravedLabel(text: "HASSLE KAM", size: 13, color: palette.plateText, tracking: 3)
+                        EngravedLabel(text: xcamMode.englishName,
+                                      size: xcamMode == .hassel ? 10.5 : 12.5,
+                                      color: palette.plateText, tracking: 1.6)
                     }
-                    EngravedLabel(text: bodyTheme == .xpan ? "XPAN · PANORAMIC" : "X2D II · MEDIUM FORMAT",
-                                  size: 8, color: palette.plateText.opacity(0.65), tracking: 2)
+                    EngravedLabel(text: "\(xcamMode.name) · \(xcamMode.lutName)", size: 8,
+                                  color: palette.plateText.opacity(0.7), tracking: 0.8)
                     Button {
                         UISelectionFeedbackGenerator().selectionChanged()
                         level.stop()
@@ -1071,41 +1188,34 @@ struct ContentView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.left.arrow.right")
                                 .font(.system(size: 8, weight: .bold))
-                            EngravedLabel(text: "机身", size: 9, color: palette.plateText.opacity(0.8), tracking: 1.6)
+                            EngravedLabel(text: "四机身", size: 9, color: palette.plateText.opacity(0.85), tracking: 1.4)
                         }
                         .padding(.horizontal, 7).padding(.vertical, 3)
                         .overlay(RoundedRectangle(cornerRadius: 4)
-                            .stroke(palette.plateText.opacity(0.35), lineWidth: 0.8))
+                            .stroke(palette.plateText.opacity(0.4), lineWidth: 0.8))
                     }
                     .buttonStyle(.plain)
                 }
+                .frame(width: 112, alignment: .leading)
                 .onLongPressGesture(minimumDuration: 0.7) { replaySplash() }
 
-                Spacer(minLength: 4)
                 readoutWindow
-                Spacer(minLength: 4)
+                Spacer(minLength: 0)
 
-                if bodyTheme == .x2d {
-                    RotaryDial(title: "模式", valueLabel: shootMode.name,
-                               index: modeIndex, count: modes.count, palette: palette, diameter: 50) { i in
-                        setMode(modes[i])
-                    }
-                    RotaryDial(title: "画幅", valueLabel: aspect.rawValue,
-                               index: aspectIndex, count: aspects.count, palette: palette, diameter: 50) { i in
-                        setAspect(aspects[i])
-                    }
-                } else {
-                    RotaryDial(title: "模式", valueLabel: shootMode.name,
-                               index: modeIndex, count: modes.count, palette: palette, diameter: 56) { i in
-                        setMode(modes[i])
-                    }
+                RotaryDial(title: "机身", valueLabel: xcamMode.name,
+                           index: bodyIndex, count: bodies.count, palette: palette, diameter: 44) { i in
+                    setBody(bodies[i], enterCamera: false)
+                }
+                RotaryDial(title: "模式", valueLabel: shootMode.name,
+                           index: modeIndex, count: modes.count, palette: palette, diameter: 44) { i in
+                    setMode(modes[i])
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            ScrewView(angle: 18).position(x: 14, y: 14)
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
+            ScrewView(angle: 18).position(x: 12, y: 12)
         }
-        .frame(height: bodyTheme == .x2d ? 118 : 106)
+        .frame(height: 112)
     }
 
     private var readoutWindow: some View {
@@ -1132,7 +1242,7 @@ struct ContentView: View {
                 .foregroundColor(palette.readoutText)
                 .lineLimit(1)
         }
-        .frame(minWidth: 44)
+        .frame(minWidth: 38)
     }
 
     // Viewfinder: bezel, preview, overlays.
@@ -1147,7 +1257,7 @@ struct ContentView: View {
                 // engraved markings on the body around the finder
                 VStack {
                     HStack {
-                        EngravedLabel(text: bodyTheme == .xpan ? "65 × 24" : "100 MP · HNCS",
+                        EngravedLabel(text: "\(xcamMode.englishName) · \(aspect.rawValue)",
                                       size: 8, color: palette.dimText, tracking: 2)
                         Spacer()
                         Circle().fill(Color(hk: 0xC8102E)).frame(width: 6, height: 6)
@@ -1158,7 +1268,7 @@ struct ContentView: View {
                     HStack {
                         ScrewView(angle: 52)
                         Spacer()
-                        EngravedLabel(text: "DESIGNED FOR LIGHT", size: 7.5,
+                        EngravedLabel(text: "X CAMERA · \(xcamMode.name)", size: 7.5,
                                       color: palette.dimText.opacity(0.8), tracking: 3)
                         Spacer()
                         ScrewView(angle: 9)
@@ -1229,7 +1339,7 @@ struct ContentView: View {
                             .font(.system(size: 11, weight: .bold)).tracking(1.2)
                             .foregroundColor(.white)
                             .shadow(color: .black.opacity(0.7), radius: 2, x: 0, y: 1)
-                        Text(currentPresetName + " · " + aspect.rawValue)
+                        Text(xcamMode.name + " · " + currentPresetName + " · " + aspect.rawValue)
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundColor(Color.white.opacity(0.85))
                             .shadow(color: .black.opacity(0.7), radius: 2, x: 0, y: 1)
@@ -1390,19 +1500,33 @@ struct ContentView: View {
                               startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
+    private func builtinGradient(_ mode: XCamMode) -> LinearGradient {
+        let pair: (UInt32, UInt32)
+        switch mode {
+        case .kodak: pair = (0xF2B705, 0x8A5A00)
+        case .leica: pair = (0x3A3C3E, 0x0E0F10)
+        case .hassel: pair = (0x6B7862, 0x2C362C)
+        case .afp: pair = (0x2E7FC2, 0x0B2A4A)
+        }
+        return LinearGradient(colors: [Color(hk: pair.0), Color(hk: pair.1)],
+                              startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
     private var filterStrip: some View {
         VStack(spacing: 5) {
             HStack {
-                EngravedLabel(text: "FILM", size: 8.5, color: palette.dimText, tracking: 2.4)
+                EngravedLabel(text: "\(xcamMode.name) FILM", size: 8.5, color: palette.dimText, tracking: 1.6)
                 Text(currentPresetName)
                     .font(.system(size: 11, weight: .semibold)).foregroundColor(palette.bodyText)
                 Spacer()
-                EngravedLabel(text: "强度 \(Int(lutIntensity * 100))%", size: 8.5,
+                EngravedLabel(text: "强度 \(Int(settings.lutIntensity * 100))%", size: 8.5,
                               color: palette.dimText, tracking: 1.2)
-                Slider(value: Binding(get: { lutIntensity }, set: { v in
-                    lutIntensity = v
+                Slider(value: Binding(get: { settings.lutIntensity }, set: { v in
+                    settings.lutIntensity = v
                     camera.lutIntensity = v
-                }), in: 0...1)
+                }), in: 0...1) { editing in
+                    if !editing { settings.save(for: xcamMode) }
+                }
                 .tint(palette.accent)
                 .frame(width: 104)
             }
@@ -1410,8 +1534,48 @@ struct ContentView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 9) {
+                    ForEach(bodies, id: \.self) { mode in
+                        let selected = !logOn && settings.lutChoice == "builtin:\(mode.rawValue)"
+                        Button { selectBuiltinLUT(mode) } label: {
+                            VStack(spacing: 4) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .fill(builtinGradient(mode))
+                                    if selected, let img = camera.previewImage {
+                                        Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
+                                            .frame(width: 56, height: 42).clipped()
+                                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                                            .opacity(0.92)
+                                    }
+                                    VStack(spacing: 1) {
+                                        Text(mode.name)
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .shadow(color: .black.opacity(0.7), radius: 2, x: 0, y: 1)
+                                        EngravedLabel(text: "LUT", size: 7.5, color: .white.opacity(0.9), tracking: 2)
+                                    }
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .stroke(selected ? palette.accent : Color.white.opacity(0.16),
+                                                lineWidth: selected ? 2 : 1)
+                                    if selected {
+                                        Circle().fill(palette.accent).frame(width: 7, height: 7)
+                                            .offset(x: 20, y: -14)
+                                    }
+                                }
+                                .frame(width: 56, height: 42)
+                                Text(mode.lutName)
+                                    .font(.system(size: 10, weight: selected ? .bold : .regular))
+                                    .foregroundColor(selected ? palette.accent : palette.bodyText.opacity(0.85))
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 60)
+                            .offset(y: selected ? -3 : 0)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Rectangle().fill(palette.hairline).frame(width: 1, height: 44)
                     ForEach(FilmPreset.all) { p in
-                        let selected = !logOn && selectedLUTId == nil && presetId == p.id
+                        let selected = !logOn && settings.lutChoice == "none" && settings.presetId == p.id
                         Button { selectPreset(p) } label: {
                             VStack(spacing: 4) {
                                 ZStack {
@@ -1442,7 +1606,7 @@ struct ContentView: View {
                         .buttonStyle(.plain)
                     }
                     ForEach(luts) { lut in
-                        let selected = selectedLUTId == lut.id
+                        let selected = !logOn && settings.lutChoice == "imported:\(lut.id)"
                         Button { selectLUT(lut) } label: {
                             VStack(spacing: 4) {
                                 ZStack {
@@ -1489,7 +1653,7 @@ struct ContentView: View {
             }
         }
         .padding(.top, 7)
-        .background(Color.black.opacity(0.22))
+        .background(palette.deckBG)
         .overlay(alignment: .top) { Rectangle().fill(palette.hairline).frame(height: 1) }
     }
 
@@ -1574,6 +1738,7 @@ struct ContentView: View {
                               onTap: { doCapture() },
                               onBurstStart: {
                                   UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                  ShutterSound.shared.play(mode: xcamMode)
                                   camera.burstStart()
                               },
                               onBurstStop: { camera.burstStop() })
@@ -1588,7 +1753,7 @@ struct ContentView: View {
                         VStack(spacing: 3) {
                             Image(systemName: "rectangle.dashed")
                                 .font(.system(size: 16)).foregroundColor(palette.bodyText)
-                            Text(aspect.rawValue)
+                            Text(aspect == .xpan ? "65:24" : aspect.rawValue)
                                 .font(.system(size: 8, weight: .semibold, design: .monospaced))
                                 .foregroundColor(palette.dimText)
                                 .lineLimit(1)
@@ -1611,7 +1776,7 @@ struct ContentView: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 14)
         }
-        .background(Color.black.opacity(0.30))
+        .background(palette.deckBG)
         .overlay(alignment: .top) { Rectangle().fill(palette.hairline).frame(height: 1) }
     }
 
@@ -1636,6 +1801,60 @@ struct ContentView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 6) {
+                    proSection("\(xcamMode.name)预设 MODE")
+                    EngravedToggle(title: "胶片颗粒", isOn: Binding(
+                        get: { settings.grainOn },
+                        set: { v in updateSettings { $0.grainOn = v } }
+                    ), palette: palette)
+                    EngravedSlider(title: "颗粒强度",
+                                   value: Binding(get: { settings.grainAmount },
+                                                  set: { v in
+                                                      settings.grainAmount = v
+                                                      camera.grainAmount = settings.grainOn ? v : 0
+                                                  }),
+                                   range: 0...0.12,
+                                   valueText: "\(Int(settings.grainAmount * 1000))",
+                                   palette: palette) { settings.save(for: xcamMode) }
+                        .opacity(settings.grainOn ? 1 : 0.35)
+                        .disabled(!settings.grainOn)
+                    EngravedToggle(title: "模式边框（\(frameStyle.name)）", isOn: Binding(
+                        get: { settings.frameOn },
+                        set: { v in updateSettings { $0.frameOn = v } }
+                    ), palette: palette)
+                    EngravedSegmented(title: "画幅", items: ["3:2", "4:3", "16:9", "65:24", "1:1"],
+                                      selection: Binding(get: { aspectIndex },
+                                                         set: { setAspect(aspects[$0]) }),
+                                      palette: palette)
+                    HStack(spacing: 10) {
+                        Button {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            showSettings = true
+                        } label: {
+                            Text("更换边框样式")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(palette.bodyText)
+                                .frame(maxWidth: .infinity).padding(.vertical, 10)
+                                .background(RoundedRectangle(cornerRadius: 9).fill(Color.black.opacity(0.25)))
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(palette.hairline, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            resetCurrentMode()
+                        } label: {
+                            Text("恢复\(xcamMode.name)默认")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(palette.accent)
+                                .frame(maxWidth: .infinity).padding(.vertical, 10)
+                                .background(RoundedRectangle(cornerRadius: 9).fill(palette.accent.opacity(0.12)))
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(palette.accent.opacity(0.6), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.vertical, 4)
+                    Text("LUT 强度、画幅、边框、曝光补偿、颗粒、拍摄模式均按\(xcamMode.name)单独保存，切机身互不干扰。")
+                        .font(.system(size: 11)).foregroundColor(palette.dimText)
+
                     proSection("曝光 EXPOSURE")
                     EngravedToggle(title: "手动曝光", isOn: Binding(
                         get: { camera.manualExposure },
@@ -1662,7 +1881,11 @@ struct ContentView: View {
                                                   set: { camera.evBias = Float($0) }),
                                    range: -3...3,
                                    valueText: String(format: "%+.1f", Double(camera.evBias)),
-                                   palette: palette) { camera.applyExposure() }
+                                   palette: palette) {
+                        camera.applyExposure()
+                        settings.evBias = Double(camera.evBias)
+                        settings.save(for: xcamMode)
+                    }
 
                     proSection("对焦 FOCUS")
                     EngravedToggle(title: "手动对焦", isOn: Binding(
@@ -1791,7 +2014,7 @@ struct ContentView: View {
         .background(
             ZStack {
                 LeatherView(palette: palette)
-                Color.black.opacity(0.35)
+                Color.black.opacity(xcamMode == .afp ? 0.06 : 0.35)
             }
         )
         .clipShape(RoundedRectangle(cornerRadius: 22))
@@ -1833,7 +2056,7 @@ struct ContentView: View {
     // MARK: - Sheets
 
     private var settingsSheet: some View {
-        SettingsSheet(palette: palette, currentFrame: frameStyle,
+        SettingsSheet(palette: palette, currentFrame: frameStyle, modeName: xcamMode.name,
                       frameStyles: frameStyles, volumeShutter: $volumeShutter) { f in
             setFrameStyle(f)
         }
@@ -1842,7 +2065,7 @@ struct ContentView: View {
 
     private var gallerySheet: some View {
         GallerySheet(camera: camera, palette: palette, aspect: aspect,
-                     intensity: lutIntensity, presetName: currentPresetName)
+                     intensity: settings.lutIntensity, presetName: currentPresetName)
             .presentationDetents([.large])
     }
 
@@ -1896,6 +2119,7 @@ struct ContentView: View {
 struct SettingsSheet: View {
     let palette: HKPalette
     let currentFrame: FrameStyle
+    var modeName: String = ""
     let frameStyles: [FrameStyle]
     @Binding var volumeShutter: Bool
     let onSelectFrame: (FrameStyle) -> Void
@@ -1912,14 +2136,14 @@ struct SettingsSheet: View {
     }
     private var iconOptions: [IconOption] {
         [
-            IconOption(id: "default", iconName: nil, label: "炭黑",
-                       bg: Color(hk: 0x17181A), fg: Color(hk: 0xFF6A00)),
-            IconOption(id: "moss", iconName: "AppIcon-Moss", label: "苔绿",
+            IconOption(id: "default", iconName: nil, label: "四色 X",
+                       bg: Color(hk: 0x17181A), fg: Color(hk: 0xF2B705)),
+            IconOption(id: "moss", iconName: "AppIcon-Moss", label: "哈苏苔绿",
                        bg: Color(hk: 0x46523F), fg: Color(hk: 0xEFEAD9)),
-            IconOption(id: "orange", iconName: "AppIcon-Orange", label: "橙色",
-                       bg: Color(hk: 0xFF6A00), fg: Color.white),
-            IconOption(id: "noel", iconName: "AppIcon-Noel", label: "Noel",
-                       bg: Color(hk: 0x5E2129), fg: Color(hk: 0xE8DCC3)),
+            IconOption(id: "orange", iconName: "AppIcon-Orange", label: "柯达黄",
+                       bg: Color(hk: 0xF2B705), fg: Color(hk: 0x1C1A12)),
+            IconOption(id: "noel", iconName: "AppIcon-Noel", label: "法新社蓝",
+                       bg: Color(hk: 0x0B2A4A), fg: Color.white),
         ]
     }
 
@@ -1943,7 +2167,7 @@ struct SettingsSheet: View {
                     }
                     .padding(.top, 20)
 
-                    sectionTitle("相框 FRAME")
+                    sectionTitle("相框 FRAME（\(modeName)独立）")
                     ForEach(Array(frameStyles.enumerated()), id: \.offset) { pair in
                         let f = pair.element
                         Button {
@@ -1974,7 +2198,7 @@ struct SettingsSheet: View {
                                 VStack(spacing: 6) {
                                     ZStack {
                                         RoundedRectangle(cornerRadius: 14).fill(opt.bg)
-                                        Text("H").font(.system(size: 30, weight: .bold, design: .serif))
+                                        Text("X").font(.system(size: 30, weight: .bold, design: .serif))
                                             .foregroundColor(opt.fg)
                                         Circle().fill(opt.fg).frame(width: 6, height: 6)
                                             .offset(x: 17, y: -17)
@@ -2004,12 +2228,12 @@ struct SettingsSheet: View {
                     sectionTitle("关于 ABOUT")
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            EngravedLabel(text: "HASSLE KAM", size: 12, color: palette.bodyText, tracking: 3)
+                            EngravedLabel(text: "X CAMERA", size: 12, color: palette.bodyText, tracking: 3)
                             Spacer()
-                            Text("2.0").font(.system(size: 13, weight: .bold, design: .monospaced))
+                            Text("1.2").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("Clean-room 原创实现：界面、机身质感与图标均为代码绘制，不使用任何第三方图片、字体或商标素材；XPAN / X2D II 字样仅为风格致敬。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("X相机 v1.2：柯达 / 徕卡 / 哈苏 / 法新社四机身模式，各自独立预设（内置 LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
@@ -2037,6 +2261,56 @@ struct SettingsSheet: View {
                 .fill(LinearGradient(colors: [Color(hk: 0x7A8B99), Color(hk: 0x39434C)],
                                      startPoint: .top, endPoint: .bottom))
             switch f {
+            case .kodak:
+                VStack(spacing: 0) {
+                    ZStack {
+                        Rectangle().fill(Color.black).frame(height: 8)
+                        HStack(spacing: 4) {
+                            ForEach(0..<6, id: \.self) { _ in
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .fill(Color(hk: 0xF5EBD2)).frame(width: 5, height: 3.5)
+                            }
+                        }
+                    }
+                    Spacer()
+                    ZStack {
+                        Rectangle().fill(Color.black).frame(height: 11)
+                        Text("KODAK").font(.system(size: 6, weight: .heavy))
+                            .foregroundColor(Color(hk: 0xFFC72C))
+                    }
+                }
+            case .leica:
+                VStack(spacing: 0) {
+                    Rectangle().fill(Color.white).frame(height: 5)
+                    Spacer()
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Color.white).frame(height: 11)
+                        Circle().fill(Color(hk: 0xE30613)).frame(width: 6, height: 6)
+                            .padding(.leading, 4)
+                    }
+                }
+            case .hasselWide:
+                VStack(spacing: 0) {
+                    Rectangle().fill(Color.white).frame(height: 4)
+                    Spacer()
+                    ZStack {
+                        Rectangle().fill(Color.white).frame(height: 11)
+                        Text("XPan 65:24").font(.system(size: 5.5, design: .serif))
+                            .foregroundColor(.black)
+                    }
+                }
+            case .afp:
+                VStack(spacing: 0) {
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Color.white).frame(height: 11)
+                        Text("AFP").font(.system(size: 7, weight: .heavy))
+                            .foregroundColor(Color(hk: 0x0057A8))
+                            .padding(.leading, 4)
+                    }
+                    Rectangle().fill(Color(hk: 0x0057A8)).frame(height: 2)
+                    Spacer()
+                    Rectangle().fill(Color.white).frame(height: 8)
+                }
             case .none:
                 EmptyView()
             case .classic:
@@ -2289,7 +2563,8 @@ struct GallerySheet: View {
                 return
             }
             ci = ci.oriented(forExifOrientation: Int32(orientation.rawValue))
-            let styled = ImagePipeline.apply(ci, preset: camera.preset, lut: camera.lut, intensity: intensity)
+            let styled = ImagePipeline.apply(ci, preset: camera.preset, lut: camera.lut, intensity: intensity,
+                                             grain: camera.grainAmount, postAdjust: camera.postAdjustLUT)
             let cropped = ImagePipeline.crop(styled, ratio: aspect.ratio)
             let context = CIContext(options: [.useSoftwareRenderer: false])
             guard let cg = context.createCGImage(cropped, from: cropped.extent) else {
