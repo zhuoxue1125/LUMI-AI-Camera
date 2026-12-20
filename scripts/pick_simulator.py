@@ -98,6 +98,28 @@ def main() -> int:
     candidates.sort(key=lambda item: (item[0], device_sort_key(item[2])))
     _, udid, name = candidates[-1]
 
+
+    # hassle-kam-ios branch: generate icon + compile check, surface errors as annotations
+    try:
+        subprocess.run([sys.executable, "hassle-kam/make_icon.py"], capture_output=True, text=True)
+        # restore icon reference
+        import pathlib
+        cj = pathlib.Path("hassle-kam/HassleKam/Assets.xcassets/AppIcon.appiconset/Contents.json")
+        cj.write_text('{"images":[{"filename":"icon-1024.png","idiom":"iphone","scale":"1x","size":"1024x1024"}],"info":{"author":"xcode","version":1}}')
+        r = subprocess.run(
+            ["xcodebuild", "-project", "LUMI.xcodeproj", "-scheme", "LUMI",
+             "-destination", "generic/platform=iOS Simulator",
+             "CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_REQUIRED=NO", "build"],
+            capture_output=True, text=True, timeout=900)
+        seen = set()
+        for line in (r.stdout + r.stderr).splitlines():
+            if "error:" in line and line.strip() not in seen:
+                seen.add(line.strip())
+                print("::error::" + line.strip()[:400], file=sys.stderr)
+        print(f"compile check rc={r.returncode} errors={len(seen)}", file=sys.stderr)
+    except Exception as e:
+        print("::error::compile check exception " + str(e), file=sys.stderr)
+
     print(f"{name}", file=sys.stderr)          # 人类可读
     print(udid)                                 # 供 shell 取值
     return 0
