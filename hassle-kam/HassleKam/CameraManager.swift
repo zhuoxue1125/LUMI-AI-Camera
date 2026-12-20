@@ -463,8 +463,8 @@ final class CameraManager: NSObject, ObservableObject {
                                               processedFormat: [AVVideoCodecKey: AVVideoCodecType.jpeg])
         case .proRAW, .none:
             settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-            if rawMode == .proRAW {
-                settings.isAppleProRAWEnabled = true
+            if photoOutput.isAppleProRAWSupported {
+                photoOutput.isAppleProRAWEnabled = (rawMode == .proRAW)
             }
         }
         settings.photoQualityPrioritization = quality
