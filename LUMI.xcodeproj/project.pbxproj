@@ -4,6 +4,8 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		FB21D0F18FFF6D89E4EA768D /* icon-1024.png in Resources */ = {isa = PBXBuildFile; fileRef = 1E777C3A23948312D7E80D3C; };
+		1E777C3A23948312D7E80D3C /* icon-1024.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "hassle-kam/HassleKam/Assets.xcassets/AppIcon.appiconset/icon-1024.png"; sourceTree = "<group>"; };
 		15E7F0A21F8A4211DDF2B92D /* HassleKamApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED1B5919959F3A65A1E83282; };
 		D193B73C1D2DAD1A15B812DD /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D39444ACFEDFE28C7EEC94EB; };
 		85C6A71E3E88AFB06DBC5AEA /* CameraManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95973716361F124EDE5C7DBE; };
