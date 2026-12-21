@@ -23,7 +23,20 @@ final class CameraManager: NSObject, ObservableObject {
     // MARK: Published 状态（UI 绑定）
     @Published var previewImage: UIImage?
     @Published var authorized = false
-    @Published var statusText = ""
+    @Published var statusText = "" {
+        didSet {
+            // 提示数秒后自动消失（进度类文案靠持续更新刷新计时）
+            statusClearTask?.cancel()
+            guard !statusText.isEmpty else { return }
+            let shown = statusText
+            statusClearTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 2_800_000_000)
+                guard !Task.isCancelled, let self, self.statusText == shown else { return }
+                self.statusText = ""
+            }
+        }
+    }
+    private var statusClearTask: Task<Void, Never>?
     @Published var iso: Float = 100
     @Published var shutterSeconds: Double = 1.0 / 125
     @Published var evBias: Float = 0

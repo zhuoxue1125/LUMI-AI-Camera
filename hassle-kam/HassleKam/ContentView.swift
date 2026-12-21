@@ -731,7 +731,8 @@ final class ShutterSound {
         fallback?.prepareToPlay()
     }
     private var stylePlayers: [String: AVAudioPlayer] = [:]
-    /// style: classic=机身原声 / mechanical=机械快门 / electronic=电子提示 / soft=轻柔
+    /// style: classic=机身原声 / hassel=哈苏镜间 / leica=徕卡布帘 / fuji=富士轻脆
+    ///        kodak=柯达胶片机 / afp=新闻连拍感 / off=关闭（合成拟真各品牌特征）
     func play(mode: XCamMode, style: String = "classic") {
         guard style != "off" else { return }
         if style != "classic" {
@@ -756,7 +757,13 @@ final class ShutterSound {
     }
     private static func makeStyleWAV(_ style: String) -> Data {
         let sampleRate = 44100
-        let duration = style == "mechanical" ? 0.30 : 0.20
+        let duration: Double
+        switch style {
+        case "hassel": duration = 0.34   // 镜间快门 + 反光板沉响
+        case "kodak": duration = 0.42    // 胶片机：快门 + 过片
+        case "afp": duration = 0.30      // 新闻机连拍感：两记干脆
+        default: duration = 0.22
+        }
         let frames = Int(Double(sampleRate) * duration)
         var samples = [Int16](repeating: 0, count: frames)
         var rng: UInt64 = 0x2545F4914F6CDD1D
@@ -764,26 +771,66 @@ final class ShutterSound {
             rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17
             return Double(Int64(bitPattern: rng % 20000)) / 10000.0 - 1.0
         }
+        // 一记快门声：噪声瞬态 + 机身共振（频率/衰减决定品牌性格）
+        func slap(_ t: Double, start: Double, noiseAmp: Double, noiseDecay: Double,
+                  bodyFreq: Double, bodyAmp: Double, bodyDecay: Double,
+                  ringFreq: Double = 0, ringAmp: Double = 0) -> Double {
+            guard t >= start else { return 0 }
+            let dt = t - start
+            var v = noise() * exp(-dt * noiseDecay) * noiseAmp
+            v += sin(2 * .pi * bodyFreq * dt) * exp(-dt * bodyDecay) * bodyAmp
+            if ringFreq > 0 { v += sin(2 * .pi * ringFreq * dt) * exp(-dt * 260) * ringAmp }
+            return v
+        }
         for i in 0..<frames {
             let t = Double(i) / Double(sampleRate)
             var v = 0.0
             switch style {
-            case "mechanical":
-                // 帘幕开合两声 + 低频机身共振
-                for start in [0.0, 0.11] where t >= start {
-                    let dt = t - start
-                    v += noise() * exp(-dt * 190) * 0.9
-                    v += sin(2 * .pi * 150 * dt) * exp(-dt * 55) * 0.55
-                    v += sin(2 * .pi * 2600 * dt) * exp(-dt * 240) * 0.25
+            case "hassel":
+                // 哈苏镜间：反光板沉闷一记 + 叶片轻响，低频厚重
+                v += slap(t, start: 0, noiseAmp: 0.55, noiseDecay: 130,
+                          bodyFreq: 105, bodyAmp: 0.85, bodyDecay: 38)
+                v += slap(t, start: 0.045, noiseAmp: 0.30, noiseDecay: 300,
+                          bodyFreq: 210, bodyAmp: 0.30, bodyDecay: 70)
+                v += slap(t, start: 0.16, noiseAmp: 0.22, noiseDecay: 220,
+                          bodyFreq: 140, bodyAmp: 0.35, bodyDecay: 55)
+            case "leica":
+                // 徕卡 M 布帘：两声柔和低调的帘幕开合
+                v += slap(t, start: 0, noiseAmp: 0.42, noiseDecay: 200,
+                          bodyFreq: 320, bodyAmp: 0.28, bodyDecay: 90)
+                v += slap(t, start: 0.085, noiseAmp: 0.38, noiseDecay: 210,
+                          bodyFreq: 290, bodyAmp: 0.24, bodyDecay: 95)
+            case "fuji":
+                // 富士轻脆：短促清亮一记
+                v += slap(t, start: 0, noiseAmp: 0.70, noiseDecay: 340,
+                          bodyFreq: 620, bodyAmp: 0.30, bodyDecay: 150,
+                          ringFreq: 3400, ringAmp: 0.22)
+                v += slap(t, start: 0.05, noiseAmp: 0.35, noiseDecay: 380,
+                          bodyFreq: 540, bodyAmp: 0.18, bodyDecay: 170)
+            case "kodak":
+                // 柯达胶片机：快门咔哒 + 过片拨杆声
+                v += slap(t, start: 0, noiseAmp: 0.65, noiseDecay: 260,
+                          bodyFreq: 420, bodyAmp: 0.35, bodyDecay: 110,
+                          ringFreq: 2400, ringAmp: 0.15)
+                v += slap(t, start: 0.07, noiseAmp: 0.45, noiseDecay: 300,
+                          bodyFreq: 380, bodyAmp: 0.25, bodyDecay: 120)
+                if t >= 0.20 {  // 过片：一段摩擦噪声
+                    let dt = t - 0.20
+                    v += noise() * exp(-dt * 28) * 0.16 * (0.6 + 0.4 * sin(2 * .pi * 26 * dt))
                 }
-                if t >= 0.19 { v += noise() * exp(-(t - 0.19) * 120) * 0.35 }  // 过片
-            case "electronic":
-                // 电子提示双音
-                if t < 0.07 { v += sin(2 * .pi * 1568 * t) * exp(-t * 30) * 0.5 }
-                if t >= 0.09 { v += sin(2 * .pi * 2093 * (t - 0.09)) * exp(-(t - 0.09) * 34) * 0.45 }
-            default:  // soft 轻柔
-                v += noise() * exp(-t * 150) * 0.32
-                v += sin(2 * .pi * 880 * t) * exp(-t * 90) * 0.16
+                v += slap(t, start: 0.33, noiseAmp: 0.30, noiseDecay: 320,
+                          bodyFreq: 500, bodyAmp: 0.15, bodyDecay: 160)
+            case "afp":
+                // 新闻机连拍感：两记干脆利落、间隔短
+                v += slap(t, start: 0, noiseAmp: 0.80, noiseDecay: 300,
+                          bodyFreq: 480, bodyAmp: 0.40, bodyDecay: 130,
+                          ringFreq: 2800, ringAmp: 0.18)
+                v += slap(t, start: 0.13, noiseAmp: 0.80, noiseDecay: 300,
+                          bodyFreq: 480, bodyAmp: 0.40, bodyDecay: 130,
+                          ringFreq: 2800, ringAmp: 0.18)
+            default:
+                v += slap(t, start: 0, noiseAmp: 0.6, noiseDecay: 260,
+                          bodyFreq: 400, bodyAmp: 0.3, bodyDecay: 110)
             }
             samples[i] = Int16(max(-1.0, min(1.0, v)) * 30000)
         }
@@ -1041,7 +1088,7 @@ struct ContentView: View {
     @AppStorage("hk.jpegQuality") private var jpegQualityStored = 0.92
     @AppStorage("xcam.developAnim") private var developAnim = true
     @AppStorage("xcam.shutterSound") private var shutterSoundOn = true
-    @AppStorage("xcam.shutterStyle") private var shutterStyle = "classic"  // classic/mechanical/electronic/soft/off
+    @AppStorage("xcam.shutterStyle") private var shutterStyle = "classic"  // classic/hassel/leica/fuji/kodak/afp/off
     @AppStorage("xcam.portraitBlur") private var portraitBlurStored = false
     @State private var developProgress: Double = 1
     @State private var showDevelop = false
@@ -1052,6 +1099,8 @@ struct ContentView: View {
     @State private var showSkinPicker = false
     @State private var showFilterPicker = false
     @State private var showFramePicker = false
+    @State private var framePreviews: [FrameStyle: UIImage] = [:]
+    @State private var showFrameTextInPicker = false
     @State private var pinchBaseZoom: CGFloat = 1
     @State private var zoomHUDUntil: Date = .distantPast
     @State private var evDragBase: Double? = nil
@@ -1209,6 +1258,13 @@ struct ContentView: View {
         camera.showPeaking = peaking
         camera.showZebra = zebra
         camera.useProRAW = useProRAWStored
+        // 旧版快门声命名迁移到品牌快门声
+        switch shutterStyle {
+        case "mechanical": shutterStyle = "hassel"
+        case "electronic": shutterStyle = "fuji"
+        case "soft": shutterStyle = "leica"
+        default: break
+        }
         camera.shutterSoundOn = shutterSoundOn
         camera.useHEIF = useHEIFStored
         camera.jpegQuality = jpegQualityStored
@@ -1700,9 +1756,10 @@ struct ContentView: View {
                                   design: .monospaced))
                     .lineLimit(1).fixedSize()
                     .foregroundColor(selectedFocal == focal ? palette.accent : palette.bodyText.opacity(0.8))
-                    .frame(minWidth: isLandscapeUI ? 34 : 28, minHeight: 28)
-                    .overlay(Circle().stroke(selectedFocal == focal ? palette.accent : Color.clear,
-                                             lineWidth: 1.4))
+                    .padding(.horizontal, focal.count > 2 ? 7 : 2)
+                    .frame(minWidth: 30, minHeight: 30)
+                    .overlay(Capsule().stroke(selectedFocal == focal ? palette.accent : Color.clear,
+                                              lineWidth: 1.4))
             }
             .buttonStyle(.plain)
         }
@@ -2021,7 +2078,19 @@ struct ContentView: View {
                                 setFrameStyle(f)
                                 showFramePicker = false
                             } label: {
-                                HStack {
+                                HStack(spacing: 12) {
+                                    if let img = framePreviews[f] {
+                                        Image(uiImage: img)
+                                            .resizable().scaledToFit()
+                                            .frame(width: 64, height: 48)
+                                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                                            .overlay(RoundedRectangle(cornerRadius: 5)
+                                                .stroke(Color.white.opacity(0.25), lineWidth: 0.8))
+                                    } else {
+                                        RoundedRectangle(cornerRadius: 5)
+                                            .fill(Color.white.opacity(0.08))
+                                            .frame(width: 64, height: 48)
+                                    }
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(f.name)
                                             .font(.system(size: 13.5, weight: selected ? .bold : .regular))
@@ -2049,15 +2118,26 @@ struct ContentView: View {
                             .buttonStyle(.plain)
                         }
                         Button {
-                            showFramePicker = false
-                            showSettings = true
+                            withAnimation(.easeInOut(duration: 0.25)) { showFrameTextInPicker.toggle() }
                         } label: {
-                            Text("边框文字 / 字体 / 拍摄者设置…")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(palette.accent)
-                                .frame(maxWidth: .infinity).padding(.vertical, 11)
+                            HStack {
+                                Text("边框文字 / 字体 / 拍摄者 / 地点")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(palette.accent)
+                                Spacer()
+                                Image(systemName: showFrameTextInPicker ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(palette.accent)
+                            }
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        if showFrameTextInPicker {
+                            FrameTextSettingsView(palette: palette,
+                                                  onChange: { t in camera.frameText = t })
+                                .padding(.bottom, 8)
+                        }
                     }
                     .padding(.bottom, 6)
                 }
@@ -2068,6 +2148,28 @@ struct ContentView: View {
             .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.12), lineWidth: 1))
             .padding(.horizontal, 22)
         }
+        .onAppear { buildFramePreviews() }
+    }
+
+    /// 边框预览图：用当前预览帧（无则最近照片）按每种边框真实渲染缩略图
+    private func buildFramePreviews() {
+        guard let src = camera.previewImage ?? camera.lastThumbnail else { return }
+        let targetW: CGFloat = 260
+        let scale = targetW / max(src.size.width, 1)
+        let smallSize = CGSize(width: targetW, height: src.size.height * scale)
+        let small = UIGraphicsImageRenderer(size: smallSize).image { _ in
+            src.draw(in: CGRect(origin: .zero, size: smallSize))
+        }
+        var out: [FrameStyle: UIImage] = [:]
+        for f in frameStyles {
+            out[f] = f == .none ? small : FrameRenderer.render(
+                photo: small, style: f, aspectLabel: aspect.rawValue,
+                presetName: currentPresetName, iso: camera.iso,
+                shutter: camera.shutterSeconds, focal: camera.lensLabel,
+                modeName: xcamMode.name, locationText: camera.locationTextForFrame,
+                text: camera.frameText)
+        }
+        framePreviews = out
     }
 
     // MARK: - 滤镜选择弹窗（行式列表，选中品牌色底）
@@ -2581,20 +2683,9 @@ struct ContentView: View {
                         .font(.system(size: 11.5)).foregroundColor(palette.dimText)
                         .padding(.top, 2)
                     proSection("快门声音 SHUTTER")
-                    EngravedSegmented(title: "快门声",
-                                      items: ["经典", "机械", "电子", "轻柔", "关闭"],
-                                      selection: Binding(
-                                        get: { ["classic", "mechanical", "electronic", "soft", "off"]
-                                            .firstIndex(of: shutterStyle) ?? 0 },
-                                        set: { idx in
-                                            shutterStyle = ["classic", "mechanical", "electronic", "soft", "off"][idx]
-                                            if shutterStyle != "off" {
-                                                ShutterSound.shared.play(mode: xcamMode, style: shutterStyle)
-                                            }
-                                        }),
-                                      palette: palette)
+                    shutterStylePicker
                     Text(shutterStyle == "off" ? "已关闭快门声（系统支持时同时抑制系统快门声）。"
-                         : "点选即试听；经典为当前机身原声。")
+                         : "各品牌相机快门声，点选即试听；机身原声随当前皮肤。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
                     proSection("\(xcamMode.name)预设 MODE")
                     EngravedToggle(title: "胶片颗粒", isOn: Binding(
@@ -2837,6 +2928,37 @@ struct ContentView: View {
         .padding(.bottom, 8)
     }
 
+    /// 品牌快门声选项（专业面板与设置共用同一选择）
+    static let shutterStyleOptions: [(key: String, label: String)] = [
+        ("classic", "机身原声"), ("hassel", "哈苏·镜间"), ("leica", "徕卡·布帘"),
+        ("fuji", "富士·轻脆"), ("kodak", "柯达·胶片机"), ("afp", "新闻·连拍感"),
+        ("off", "关闭"),
+    ]
+
+    private var shutterStylePicker: some View {
+        let cols = [GridItem(.adaptive(minimum: 92), spacing: 8)]
+        return LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
+            ForEach(Self.shutterStyleOptions, id: \.key) { opt in
+                Button {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    shutterStyle = opt.key
+                    if opt.key != "off" {
+                        ShutterSound.shared.play(mode: xcamMode, style: opt.key)
+                    }
+                } label: {
+                    Text(opt.label)
+                        .font(.system(size: 12, weight: shutterStyle == opt.key ? .bold : .regular))
+                        .lineLimit(1).fixedSize()
+                        .foregroundColor(shutterStyle == opt.key ? Color.black.opacity(0.85) : palette.bodyText)
+                        .frame(maxWidth: .infinity).padding(.vertical, 8)
+                        .background(Capsule().fill(shutterStyle == opt.key ? palette.accent : Color.black.opacity(0.35)))
+                        .overlay(Capsule().stroke(shutterStyle == opt.key ? palette.accent : palette.hairline, lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
     private func proSection(_ s: String) -> some View {
         HStack(spacing: 10) {
             EngravedLabel(text: s, size: 9, color: palette.accent, tracking: 2.2)
@@ -2869,11 +2991,9 @@ struct ContentView: View {
     // MARK: - Sheets
 
     private var settingsSheet: some View {
-        SettingsSheet(palette: palette, currentFrame: frameStyle, modeName: xcamMode.name,
-                      frameStyles: frameStyles, volumeShutter: $volumeShutter, developAnim: $developAnim,
-                      shutterSoundOn: $shutterSoundOn,
-                      onSelectFrame: { f in setFrameStyle(f) },
-                      onFrameTextChange: { t in camera.frameText = t })
+        SettingsSheet(palette: palette, mode: xcamMode,
+                      volumeShutter: $volumeShutter, developAnim: $developAnim,
+                      shutterSoundOn: $shutterSoundOn, shutterStyle: $shutterStyle)
         .presentationDetents([.medium, .large])
     }
 
@@ -2934,19 +3054,96 @@ struct ContentView: View {
     }
 }
 
+
+// MARK: - 边框文字设置（集中在右下「边框」弹窗内）
+
+struct FrameTextSettingsView: View {
+    let palette: HKPalette
+    var onChange: (FrameTextSettings) -> Void = { _ in }
+    @State private var frameText = FrameTextSettings.load()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("边框文字 FRAME TEXT")
+            Text("改边框底边文字的字体、内容与信息项，成片立即生效（各边框通用）。")
+                .font(.system(size: 11)).foregroundColor(palette.dimText)
+            EngravedSegmented(title: "字体",
+                              items: ["默认", "衬线", "等宽", "圆体", "手写"],
+                              selection: Binding(
+                                get: { ["default", "serif", "mono", "rounded", "handwriting"]
+                                    .firstIndex(of: frameText.fontChoice) ?? 0 },
+                                set: { v in
+                                    frameText.fontChoice = ["default", "serif", "mono", "rounded", "handwriting"][v]
+                                    persistFrameText()
+                                }),
+                              palette: palette)
+            frameTextField(title: "品牌行", placeholder: "留空用边框默认品牌字",
+                           text: Binding(get: { frameText.brandText },
+                                         set: { frameText.brandText = $0; persistFrameText() }))
+            frameTextField(title: "副行", placeholder: "留空用默认副行",
+                           text: Binding(get: { frameText.subText },
+                                         set: { frameText.subText = $0; persistFrameText() }))
+            frameTextToggle("画幅", \.showAspect)
+            frameTextToggle("滤镜名", \.showPreset)
+            frameTextToggle("焦段", \.showFocal)
+            frameTextToggle("ISO", \.showISO)
+            frameTextToggle("快门", \.showShutter)
+            frameTextToggle("日期", \.showDate)
+            sectionTitle("拍摄者与地点 PHOTOGRAPHER")
+            frameTextField(title: "拍摄者", placeholder: "姓名/署名，写入 EXIF Artist",
+                           text: Binding(get: { frameText.photographerName },
+                                         set: { frameText.photographerName = $0; persistFrameText() }))
+            frameTextField(title: "版权", placeholder: "如 © 2026 Zhao，写入 EXIF Copyright",
+                           text: Binding(get: { frameText.copyrightText },
+                                         set: { frameText.copyrightText = $0; persistFrameText() }))
+            frameTextToggle("边框显示拍摄者", \.showPhotographer)
+            frameTextToggle("获取 GPS 写 EXIF", \.locationEnabled)
+            frameTextToggle("边框显示地点", \.showLocation)
+        }
+    }
+
+    private func persistFrameText() {
+        frameText.save()
+        onChange(frameText)
+    }
+    private func frameTextToggle(_ title: String,
+                                 _ keyPath: WritableKeyPath<FrameTextSettings, Bool>) -> some View {
+        EngravedToggle(title: title, isOn: Binding(
+            get: { frameText[keyPath: keyPath] },
+            set: { frameText[keyPath: keyPath] = $0; persistFrameText() }), palette: palette)
+    }
+    private func frameTextField(title: String, placeholder: String,
+                                text: Binding<String>) -> some View {
+        HStack(spacing: 10) {
+            EngravedLabel(text: title, size: 11, color: palette.bodyText, tracking: 1.6)
+                .frame(width: 52, alignment: .leading)
+            TextField(placeholder, text: text)
+                .font(.system(size: 14))
+                .foregroundColor(palette.bodyText)
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.35)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.hairline, lineWidth: 1))
+        }
+        .padding(.vertical, 3)
+    }
+    private func sectionTitle(_ s: String) -> some View {
+        HStack(spacing: 10) {
+            EngravedLabel(text: s, size: 9, color: palette.accent, tracking: 2.2)
+            Rectangle().fill(palette.hairline).frame(height: 1)
+        }
+        .padding(.top, 14).padding(.bottom, 4)
+    }
+}
+
 // MARK: - Settings
 
 struct SettingsSheet: View {
     let palette: HKPalette
-    let currentFrame: FrameStyle
-    var modeName: String = ""
-    let frameStyles: [FrameStyle]
+    var mode: XCamMode = .kodak
     @Binding var volumeShutter: Bool
     @Binding var developAnim: Bool
     @Binding var shutterSoundOn: Bool
-    let onSelectFrame: (FrameStyle) -> Void
-    var onFrameTextChange: (FrameTextSettings) -> Void = { _ in }
-    @State private var frameText = FrameTextSettings.load()
+    @Binding var shutterStyle: String
     @Environment(\.dismiss) private var dismiss
     @State private var iconMessage: String? = nil
     @State private var currentIcon: String? = UIApplication.shared.alternateIconName
@@ -2991,66 +3188,6 @@ struct SettingsSheet: View {
                     }
                     .padding(.top, 20)
 
-                    sectionTitle("相框 FRAME（\(modeName)独立）")
-                    ForEach(Array(frameStyles.enumerated()), id: \.offset) { pair in
-                        let f = pair.element
-                        Button {
-                            UISelectionFeedbackGenerator().selectionChanged()
-                            onSelectFrame(f)
-                        } label: {
-                            HStack(spacing: 14) {
-                                framePreview(f)
-                                Text(f.name)
-                                    .font(.system(size: 15, weight: currentFrame == f ? .bold : .regular))
-                                    .foregroundColor(palette.bodyText)
-                                Spacer()
-                                if currentFrame == f {
-                                    Circle().fill(palette.accent).frame(width: 9, height: 9)
-                                }
-                            }
-                            .padding(.vertical, 7)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        Rectangle().fill(palette.hairline).frame(height: 1)
-                    }
-
-                    sectionTitle("边框文字 FRAME TEXT")
-                    Text("改边框底边文字的字体、内容与信息项，成片立即生效（各边框通用）。")
-                        .font(.system(size: 11)).foregroundColor(palette.dimText)
-                    EngravedSegmented(title: "字体",
-                                      items: ["默认", "衬线", "等宽", "圆体", "手写"],
-                                      selection: Binding(
-                                        get: { ["default", "serif", "mono", "rounded", "handwriting"]
-                                            .firstIndex(of: frameText.fontChoice) ?? 0 },
-                                        set: { v in
-                                            frameText.fontChoice = ["default", "serif", "mono", "rounded", "handwriting"][v]
-                                            persistFrameText()
-                                        }),
-                                      palette: palette)
-                    frameTextField(title: "品牌行", placeholder: "留空用边框默认品牌字",
-                                   text: Binding(get: { frameText.brandText },
-                                                 set: { frameText.brandText = $0; persistFrameText() }))
-                    frameTextField(title: "副行", placeholder: "留空用默认副行",
-                                   text: Binding(get: { frameText.subText },
-                                                 set: { frameText.subText = $0; persistFrameText() }))
-                    frameTextToggle("画幅", \.showAspect)
-                    frameTextToggle("滤镜名", \.showPreset)
-                    frameTextToggle("焦段", \.showFocal)
-                    frameTextToggle("ISO", \.showISO)
-                    frameTextToggle("快门", \.showShutter)
-                    frameTextToggle("日期", \.showDate)
-                    sectionTitle("拍摄者与地点 PHOTOGRAPHER")
-                    frameTextField(title: "拍摄者", placeholder: "姓名/署名，写入 EXIF Artist",
-                                   text: Binding(get: { frameText.photographerName },
-                                                 set: { frameText.photographerName = $0; persistFrameText() }))
-                    frameTextField(title: "版权", placeholder: "如 © 2026 Zhao，写入 EXIF Copyright",
-                                   text: Binding(get: { frameText.copyrightText },
-                                                 set: { frameText.copyrightText = $0; persistFrameText() }))
-                    frameTextToggle("边框显示拍摄者", \.showPhotographer)
-                    frameTextToggle("获取 GPS 写 EXIF", \.locationEnabled)
-                    frameTextToggle("边框显示地点", \.showLocation)
-
                     sectionTitle("应用图标 APP ICON")
                     HStack(spacing: 16) {
                         ForEach(iconOptions) { opt in
@@ -3082,8 +3219,29 @@ struct SettingsSheet: View {
 
                     sectionTitle("拍摄 CAPTURE")
                     EngravedToggle(title: "拍照提示音", isOn: $shutterSoundOn, palette: palette)
-                    Text("关闭后不播放快门声（系统支持时同时抑制系统快门声）。")
+                    Text("各品牌相机快门声，点选即试听，与专业面板同步；关闭后不播放（系统支持时同时抑制系统快门声）。边框选择与边框文字在取景界面右下「边框」里。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)],
+                              alignment: .leading, spacing: 8) {
+                        ForEach(ContentView.shutterStyleOptions, id: \.key) { opt in
+                            Button {
+                                UISelectionFeedbackGenerator().selectionChanged()
+                                shutterStyle = opt.key
+                                if opt.key != "off" {
+                                    ShutterSound.shared.play(mode: mode, style: opt.key)
+                                }
+                            } label: {
+                                Text(opt.label)
+                                    .font(.system(size: 12, weight: shutterStyle == opt.key ? .bold : .regular))
+                                    .lineLimit(1).fixedSize()
+                                    .foregroundColor(shutterStyle == opt.key ? Color.black.opacity(0.85) : palette.bodyText)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                    .background(Capsule().fill(shutterStyle == opt.key ? palette.accent : Color.black.opacity(0.35)))
+                                    .overlay(Capsule().stroke(shutterStyle == opt.key ? palette.accent : palette.hairline, lineWidth: 0.8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                     EngravedToggle(title: "音量键快门", isOn: $volumeShutter, palette: palette)
                     EngravedToggle(title: "显影动画", isOn: $developAnim, palette: palette)
                     Text("拍完品牌专属显影动画，约 1.4 秒；点画面可跳过，不挡快门。")
@@ -3107,10 +3265,10 @@ struct SettingsSheet: View {
                         HStack {
                             EngravedLabel(text: "X CAMERA", size: 12, color: palette.bodyText, tracking: 3)
                             Spacer()
-                            Text("1.4.0").font(.system(size: 13, weight: .bold, design: .monospaced))
+                            Text("1.4.1").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("X相机 v1.4.0：横屏布局重排、旋转锁定下文字跟随、双指变焦、多款快门声、模式/滤镜注释、边框智能换行。柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("X相机 v1.4.1：边框预览图、品牌快门声、边框设置集中到右下入口、提示自动消失。柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
@@ -3124,30 +3282,6 @@ struct SettingsSheet: View {
         }
     }
 
-    private func persistFrameText() {
-        frameText.save()
-        onFrameTextChange(frameText)
-    }
-    private func frameTextToggle(_ title: String,
-                                 _ keyPath: WritableKeyPath<FrameTextSettings, Bool>) -> some View {
-        EngravedToggle(title: title, isOn: Binding(
-            get: { frameText[keyPath: keyPath] },
-            set: { frameText[keyPath: keyPath] = $0; persistFrameText() }), palette: palette)
-    }
-    private func frameTextField(title: String, placeholder: String,
-                                text: Binding<String>) -> some View {
-        HStack(spacing: 10) {
-            EngravedLabel(text: title, size: 11, color: palette.bodyText, tracking: 1.6)
-                .frame(width: 52, alignment: .leading)
-            TextField(placeholder, text: text)
-                .font(.system(size: 14))
-                .foregroundColor(palette.bodyText)
-                .padding(.horizontal, 10).padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.35)))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.hairline, lineWidth: 1))
-        }
-        .padding(.vertical, 3)
-    }
 
     private func sectionTitle(_ s: String) -> some View {
         HStack(spacing: 10) {
@@ -3157,126 +3291,6 @@ struct SettingsSheet: View {
         .padding(.top, 18).padding(.bottom, 4)
     }
 
-    private func framePreview(_ f: FrameStyle) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 4)
-                .fill(LinearGradient(colors: [Color(hk: 0x7A8B99), Color(hk: 0x39434C)],
-                                     startPoint: .top, endPoint: .bottom))
-            switch f {
-            case .kodak:
-                VStack(spacing: 0) {
-                    ZStack {
-                        Rectangle().fill(Color.black).frame(height: 8)
-                        HStack(spacing: 4) {
-                            ForEach(0..<6, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: 1.5)
-                                    .fill(Color(hk: 0xF5EBD2)).frame(width: 5, height: 3.5)
-                            }
-                        }
-                    }
-                    Spacer()
-                    ZStack {
-                        Rectangle().fill(Color.black).frame(height: 11)
-                        Text("KODAK").font(.system(size: 6, weight: .heavy))
-                            .foregroundColor(Color(hk: 0xFFC72C))
-                    }
-                }
-            case .leica:
-                VStack(spacing: 0) {
-                    Rectangle().fill(Color.white).frame(height: 5)
-                    Spacer()
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(Color.white).frame(height: 11)
-                        Circle().fill(Color(hk: 0xE30613)).frame(width: 6, height: 6)
-                            .padding(.leading, 4)
-                    }
-                }
-            case .hasselWide:
-                VStack(spacing: 0) {
-                    Rectangle().fill(Color.white).frame(height: 4)
-                    Spacer()
-                    ZStack {
-                        Rectangle().fill(Color.white).frame(height: 11)
-                        Text("XPan 65:24").font(.system(size: 5.5, design: .serif))
-                            .foregroundColor(.black)
-                    }
-                }
-            case .afp:
-                VStack(spacing: 0) {
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(Color.white).frame(height: 11)
-                        Text("AFP").font(.system(size: 7, weight: .heavy))
-                            .foregroundColor(Color(hk: 0x0057A8))
-                            .padding(.leading, 4)
-                    }
-                    Rectangle().fill(Color(hk: 0x0057A8)).frame(height: 2)
-                    Spacer()
-                    Rectangle().fill(Color.white).frame(height: 8)
-                }
-            case .fuji:
-                VStack(spacing: 0) {
-                    Rectangle().fill(Color.white).frame(height: 5)
-                    Spacer()
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(Color(hk: 0xF2F2F3)).frame(height: 11)
-                        Text("FUJIFILM").font(.system(size: 6, weight: .heavy))
-                            .foregroundColor(Color(hk: 0xE60012))
-                            .padding(.leading, 4)
-                    }
-                }
-            case .kodakMarkTL, .kodakMarkBL:
-                VStack {
-                    if f == .kodakMarkTL {
-                        HStack {
-                            Text("KODAK").font(.system(size: 6, weight: .heavy))
-                                .foregroundColor(Color(hk: 0xFFC72C))
-                            Spacer()
-                        }
-                        Spacer()
-                    } else {
-                        Spacer()
-                        HStack {
-                            Text("KODAK").font(.system(size: 6, weight: .heavy))
-                                .foregroundColor(Color(hk: 0xFFC72C))
-                            Spacer()
-                        }
-                    }
-                }
-                .padding(4)
-            case .none:
-                EmptyView()
-            case .classic:
-                VStack(spacing: 0) {
-                    Spacer()
-                    Rectangle().fill(Color.white).frame(height: 9)
-                }
-            case .params:
-                VStack(spacing: 0) {
-                    Spacer()
-                    ZStack {
-                        Rectangle().fill(Color.white).frame(height: 11)
-                        Text("ISO100 1/125")
-                            .font(.system(size: 5.5, design: .monospaced)).foregroundColor(.black)
-                    }
-                }
-            case .luna:
-                RoundedRectangle(cornerRadius: 4).stroke(Color(hk: 0xE8E2D2), lineWidth: 3)
-            case .noel:
-                VStack {
-                    HStack {
-                        Circle().fill(Color(hk: 0xC8102E)).frame(width: 5, height: 5)
-                        Spacer()
-                        Circle().fill(Color(hk: 0x2E6B46)).frame(width: 5, height: 5)
-                    }
-                    Spacer()
-                }
-                .padding(3)
-            }
-        }
-        .frame(width: 54, height: 40)
-        .clipShape(RoundedRectangle(cornerRadius: 4))
-        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.22), lineWidth: 1))
-    }
 
     private func setIcon(_ opt: IconOption) {
         guard UIApplication.shared.supportsAlternateIcons else {
