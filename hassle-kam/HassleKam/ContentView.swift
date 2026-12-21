@@ -2419,7 +2419,6 @@ struct ContentView: View {
                     .buttonStyle(.plain)
                 }
                 .padding(.bottom, 8)
-                ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     LazyVStack(spacing: 7) {
                         ForEach(frameStyles, id: \.self) { f in
@@ -2501,7 +2500,6 @@ struct ContentView: View {
             .padding(.horizontal, 22)
         }
         .onAppear { buildFramePreviews() }
-        }
     }
 
     /// 边框预览图：用当前预览帧（无则最近照片）按每种边框真实渲染缩略图
@@ -2601,6 +2599,7 @@ struct ContentView: View {
                     .buttonStyle(.plain)
                 }
                 .padding(.bottom, 8)
+                ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     LazyVStack(spacing: 7) {
                         filterSectionTitle("\(xcamMode.name)系列")
