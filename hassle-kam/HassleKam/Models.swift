@@ -161,45 +161,6 @@ enum XCamMode: String, CaseIterable, Identifiable {
                            temperature: 6750, tint: 6, vibrance: 0.24, grain: 0.055, vignette: 0.16),
                 FilmPreset(id: "xcam_k_aerochrome", name: "Aerochrome", saturation: 1.45, contrast: 1.12,
                            temperature: 7200, tint: 26, vibrance: 0.35, grain: 0.04, vignette: 0.18),
-                FilmPreset(id: "xcam_k_aero_ep", name: "Aero Ep", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_aero_hi", name: "Aero Hi", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_aero_iv", name: "Aero Iv", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_aerocolor", name: "Aerocolor", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_doublex", name: "Doublex", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_ektachrome100", name: "Ektachrome100", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_ektachrome_gx", name: "Ektachrome Gx", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_ektachrome_r3", name: "Ektachrome R3", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_ektachrome_sr", name: "Ektachrome Sr", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_ektar25", name: "Ektar25", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_ektar25_paper", name: "Ektar25 Paper", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_ektar_ep", name: "Ektar Ep", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_elite400", name: "Elite400", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_gold200_v1", name: "Gold200 V1", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_gold_bright", name: "Gold Bright", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_gold_edge", name: "Gold Edge", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_kc38", name: "Kc38", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_kc39", name: "Kc39", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_kc55", name: "Kc55", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_kc64_lut", name: "Kc64 Lut", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_kc64_new", name: "Kc64 New", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_kc64_r3", name: "Kc64 R3", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_kodak5213", name: "Kodak5213", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_kodak5219g", name: "Kodak5219G", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_kodak5219y", name: "Kodak5219Y", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_kodakprint", name: "Kodakprint", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_oji_fairytale", name: "Oji Fairytale", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_oji_light", name: "Oji Light", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_plusx125", name: "Plusx125", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_portra400_k", name: "Portra400 K", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_portra_ep", name: "Portra Ep", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_portra_pe", name: "Portra Pe", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_supra100", name: "Supra100", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_supra100_paper", name: "Supra100 Paper", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_trix_sr", name: "Trix Sr", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_ultramax_paper", name: "Ultramax Paper", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_vision200t_p", name: "Vision200T P", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_vision200t_v1", name: "Vision200T V1", grain: 0.02, vignette: 0.12),
-                FilmPreset(id: "xcam_k_vision50d_p", name: "Vision50D P", grain: 0.02, vignette: 0.12),
             ]
         case .leica:
             return [
@@ -462,6 +423,8 @@ extension FilmPreset {
         if has(["绯红", "残阳", "crimson"]) { return "黄昏 · 逆光氛围" }
         if has(["岁月", "漂白", "bleach", "aged", "胶片", "film"]) { return "复古 · 怀旧静物" }
         if has(["aerochrome"]) { return "红外梦境 · 创意实验" }
+        if has(["理光", "ricoh"]) { return "理光GR风格模拟 · 街头随拍" }
+        if has(["松下", "lumix", "v-log"]) { return "松下LUMIX风格模拟 · 视频感" }
         if has(["哈苏", "hassel"]) { return "自然肤色 · 通透日常" }
         if has(["徕卡", "leica"]) { return "街头人文 · 高反差" }
         if has(["法新社", "afp"]) { return "新闻纪实 · 现场感" }
@@ -600,6 +563,32 @@ struct FilmPreset: Identifiable, Equatable, Codable {
                    temperature: 5900, tint: -12, fade: 0.04, grain: 0.06, vignette: 0.20),
         FilmPreset(id: "film", name: "胶片", saturation: 0.92, contrast: 0.95, brightness: 0.01,
                    temperature: 6700, sepia: 0.12, fade: 0.08, grain: 0.07, vignette: 0.22),
+        // 理光 GR 风格模拟（参数链近似，非官方数据）
+        FilmPreset(id: "ricoh_gr_positive", name: "理光 GR正片", saturation: 1.28, contrast: 1.18,
+                   brightness: -0.02, temperature: 6150, tint: -6, vibrance: 0.30, grain: 0.03, vignette: 0.22),
+        FilmPreset(id: "ricoh_gr_negative", name: "理光 GR负片", saturation: 0.94, contrast: 0.98,
+                   brightness: 0.02, temperature: 6750, tint: 6, vibrance: 0.08, fade: 0.04, grain: 0.045, vignette: 0.14),
+        FilmPreset(id: "ricoh_gr_bw", name: "理光 GR黑白", contrast: 1.26, brightness: -0.02,
+                   mono: true, grain: 0.06, vignette: 0.30),
+        FilmPreset(id: "ricoh_moriyama", name: "理光 森山黑白", contrast: 1.42, brightness: -0.04,
+                   mono: true, grain: 0.11, vignette: 0.38),
+        FilmPreset(id: "ricoh_clear_blue", name: "理光 清透蓝", saturation: 1.10, contrast: 1.04,
+                   temperature: 5750, tint: -12, vibrance: 0.18, grain: 0.015, vignette: 0.08),
+        FilmPreset(id: "ricoh_warm", name: "理光 暖调日常", saturation: 1.08, contrast: 1.00,
+                   brightness: 0.015, temperature: 7050, tint: 10, vibrance: 0.14, fade: 0.03, grain: 0.04, vignette: 0.16),
+        // 松下 LUMIX 风格模拟（参数链近似，非官方 V-Log 转换数据）
+        FilmPreset(id: "pana_vlog709", name: "松下 V-Log转709", saturation: 1.06, contrast: 1.08,
+                   temperature: 6450, vibrance: 0.10, grain: 0.01, vignette: 0.06),
+        FilmPreset(id: "pana_natural", name: "松下 LUMIX自然", saturation: 1.02, contrast: 1.00,
+                   temperature: 6500, vibrance: 0.06, grain: 0.01, vignette: 0.05),
+        FilmPreset(id: "pana_vivid", name: "松下 LUMIX鲜艳", saturation: 1.30, contrast: 1.10,
+                   temperature: 6300, vibrance: 0.34, grain: 0.01, vignette: 0.10),
+        FilmPreset(id: "pana_lmono", name: "松下 L.Monochrome黑白", contrast: 1.20,
+                   mono: true, grain: 0.05, vignette: 0.24),
+        FilmPreset(id: "pana_cine", name: "松下 LUMIX电影", saturation: 0.92, contrast: 1.02,
+                   temperature: 6200, tint: -4, vibrance: 0.06, fade: 0.04, grain: 0.04, vignette: 0.20),
+        FilmPreset(id: "pana_portrait", name: "松下 LUMIX人像", saturation: 0.96, contrast: 0.97,
+                   brightness: 0.02, temperature: 6650, tint: 4, vibrance: 0.08, grain: 0.015, vignette: 0.10),
     ]
 }
 

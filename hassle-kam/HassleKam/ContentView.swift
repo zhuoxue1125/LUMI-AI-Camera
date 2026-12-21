@@ -1239,6 +1239,8 @@ struct ContentView: View {
     @State private var importingLUT = false
     @State private var luts: [CubeLUT] = []
     @State private var customPresets: [FilmPreset] = []
+    /// 长按删除（隐藏）的内置滤镜 key 集合，持久保存，可恢复
+    @State private var hiddenLUTs: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "xcam.hiddenLUTs") ?? [])
     @State private var logOn = false
     @State private var focusPoint: CGPoint? = nil
     @State private var focusScale: CGFloat = 1.6
@@ -2601,13 +2603,18 @@ struct ContentView: View {
                 ScrollView(showsIndicators: false) {
                     LazyVStack(spacing: 7) {
                         filterSectionTitle("\(xcamMode.name)系列")
-                        ForEach(xcamMode.seriesPresets) { preset in
+                        ForEach(xcamMode.seriesPresets.filter { !hiddenLUTs.contains("preset:\($0.id)") }) { preset in
                             let selected = !logOn && settings.presetId == preset.id
                                 && (settings.lutChoice == "none"
                                     || (preset.binLUTId != nil
                                         && settings.lutChoice == "bin:\(preset.binLUTId!)"))
                             filterRow(preset.name, note: preset.sceneNote, selected: selected) { selectPreset(preset) }
                                 .id("preset:\(preset.id)")
+                                .contextMenu {
+                                    Button(role: .destructive) { hideLUT("preset:\(preset.id)") } label: {
+                                        Label("删除此滤镜", systemImage: "trash")
+                                    }
+                                }
                         }
                         filterSectionTitle("机身内置")
                         ForEach(bodies, id: \.self) { mode in
@@ -2634,16 +2641,21 @@ struct ContentView: View {
                             }
                         }
                         filterSectionTitle("通用胶片")
-                        ForEach(FilmPreset.all) { preset in
+                        ForEach(FilmPreset.all.filter { !hiddenLUTs.contains("generic:\($0.id)") }) { preset in
                             filterRow(preset.name, note: preset.sceneNote,
                                       selected: !logOn && settings.lutChoice == "none"
                                           && settings.presetId == preset.id) {
                                 selectPreset(preset)
                             }
                             .id("generic:\(preset.id)")
+                            .contextMenu {
+                                Button(role: .destructive) { hideLUT("generic:\(preset.id)") } label: {
+                                    Label("删除此滤镜", systemImage: "trash")
+                                }
+                            }
                         }
                         filterSectionTitle("全部 LUT（80 条）")
-                        ForEach(BinLUTs.all) { entry in
+                        ForEach(BinLUTs.all.filter { !hiddenLUTs.contains("bin:\($0.id)") }) { entry in
                             filterRow("\(entry.name) · \(entry.group)",
                                       note: FilmPreset.sceneNote(forName: entry.name, id: entry.id),
                                       selected: !logOn && settings.lutChoice == "bin:\(entry.id)"
@@ -2651,6 +2663,11 @@ struct ContentView: View {
                                 selectBinLUT(entry)
                             }
                             .id("bin:\(entry.id)")
+                            .contextMenu {
+                                Button(role: .destructive) { hideLUT("bin:\(entry.id)") } label: {
+                                    Label("删除此 LUT", systemImage: "trash")
+                                }
+                            }
                         }
                         if !luts.isEmpty {
                             filterSectionTitle("导入的 LUT")
@@ -2660,9 +2677,19 @@ struct ContentView: View {
                                     selectLUT(lut)
                                 }
                                 .id("imported:\(lut.id)")
+                                .contextMenu {
+                                    Button(role: .destructive) { deleteImportedLUT(lut) } label: {
+                                        Label("删除导入的 LUT", systemImage: "trash")
+                                    }
+                                }
                             }
                         }
                         filterRow("＋ 导入 .cube / .bin LUT", selected: false) { importingLUT = true }
+                        if !hiddenLUTs.isEmpty {
+                            filterRow("恢复已删除的内置滤镜（\(hiddenLUTs.count)）", selected: false) {
+                                restoreHiddenLUTs()
+                            }
+                        }
                     }
                     .padding(.bottom, 6)
                 }
@@ -2684,16 +2711,37 @@ struct ContentView: View {
         }
     }
 
+    private func hideLUT(_ key: String) {
+        hiddenLUTs.insert(key)
+        UserDefaults.standard.set(Array(hiddenLUTs), forKey: "xcam.hiddenLUTs")
+        camera.statusText = "已删除该滤镜（滤镜框底部可恢复）"
+    }
+    private func restoreHiddenLUTs() {
+        hiddenLUTs = []
+        UserDefaults.standard.removeObject(forKey: "xcam.hiddenLUTs")
+        camera.statusText = "已恢复全部内置滤镜"
+    }
+    private func deleteImportedLUT(_ lut: CubeLUT) {
+        try? FileManager.default.removeItem(at: lutDir.appendingPathComponent(lut.id))
+        if settings.lutChoice == "imported:\(lut.id)" {
+            updateSettings { $0.lutChoice = "none"; $0.presetId = "" }
+        }
+        loadStoredLUTs()
+        camera.statusText = "已删除导入 LUT：\(lut.name)"
+    }
+
     /// 预览左右滑动循环全部滤镜：机身内置 + 当前机身全部系列滤镜
     /// （含全部 bin LUT）+ 自定义滤镜 + 本地导入 LUT，实时预览并显示名称。
     private func cycleFilter(_ direction: Int) {
         var keys: [String] = []
         if xcamMode.builtinLUT != nil { keys.append("builtin:\(xcamMode.rawValue)") }
-        keys += xcamMode.seriesPresets.map { "preset:\($0.id)" }
+        keys += xcamMode.seriesPresets.filter { !hiddenLUTs.contains("preset:\($0.id)") }.map { "preset:\($0.id)" }
         // 系列之外的同组 bin LUT（兜底，确保当前机身全部可达）
         let seriesBins = Set(xcamMode.seriesPresets.compactMap { $0.binLUTId })
-        keys += BinLUTs.all.filter { $0.group == xcamMode.name && !seriesBins.contains($0.id) }
+        keys += BinLUTs.all.filter { $0.group == xcamMode.name && !seriesBins.contains($0.id) && !hiddenLUTs.contains("bin:\($0.id)") }
             .map { "bin:\($0.id)" }
+        keys += FilmPreset.all.filter { ($0.id.hasPrefix("ricoh_") || $0.id.hasPrefix("pana_")) && !hiddenLUTs.contains("generic:\($0.id)") }
+            .map { "preset:\($0.id)" }
         keys += customPresets.map { "preset:\($0.id)" }
         keys += luts.map { "imported:\($0.id)" }
         guard !keys.isEmpty else { return }
@@ -2727,7 +2775,8 @@ struct ContentView: View {
         } else if key.hasPrefix("preset:") {
             let id = String(key.dropFirst("preset:".count))
             if let p = xcamMode.seriesPresets.first(where: { $0.id == id })
-                ?? customPresets.first(where: { $0.id == id }) {
+                ?? customPresets.first(where: { $0.id == id })
+                ?? FilmPreset.lookup(id: id) {
                 selectPreset(p)
             }
         }
