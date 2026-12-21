@@ -1847,3 +1847,5 @@ private struct ActivityView: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
+
+// zcam v1.4.5 build retrigger
