@@ -2740,7 +2740,7 @@ struct ContentView: View {
         let seriesBins = Set(xcamMode.seriesPresets.compactMap { $0.binLUTId })
         keys += BinLUTs.all.filter { $0.group == xcamMode.name && !seriesBins.contains($0.id) && !hiddenLUTs.contains("bin:\($0.id)") }
             .map { "bin:\($0.id)" }
-        keys += FilmPreset.all.filter { ($0.id.hasPrefix("ricoh_") || $0.id.hasPrefix("pana_")) && !hiddenLUTs.contains("generic:\($0.id)") }
+        keys += FilmPreset.all.filter { ($0.id.hasPrefix("iphone_") || $0.id.hasPrefix("ricoh_") || $0.id.hasPrefix("pana_")) && !hiddenLUTs.contains("generic:\($0.id)") }
             .map { "preset:\($0.id)" }
         keys += customPresets.map { "preset:\($0.id)" }
         keys += luts.map { "imported:\($0.id)" }
