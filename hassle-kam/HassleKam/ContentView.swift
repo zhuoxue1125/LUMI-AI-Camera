@@ -4283,7 +4283,7 @@ struct DevelopingCard: View {
         .onAppear {
             startDate = Date()
             prerender()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.42) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0.4, duration) + 0.17) {
                 if !finished { finished = true; onFinish() }
             }
         }
