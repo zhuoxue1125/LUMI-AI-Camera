@@ -4135,6 +4135,7 @@ struct SettingsSheet: View {
     @Binding var voiceShutter: Bool
     @Binding var saveOriginal: Bool
     @Binding var locationOff: Bool
+    @AppStorage("xcam.livePhoto") private var livePhotoOn = false
     var importedLUTCount: Int = 0
     var onImportLUT: () -> Void = {}
     var onLocationOffChange: () -> Void = {}
@@ -6469,8 +6470,10 @@ struct HistogramMini: View {
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
         var bins = [Int](repeating: 0, count: 48)
         for i in stride(from: 0, to: pixels.count, by: 4) {
-            let lum = Int(0.299 * Double(pixels[i]) + 0.587 * Double(pixels[i + 1]) + 0.114 * Double(pixels[i + 2]))
-            bins[min(47, lum * 48 / 256)] += 1
+            let r = Double(pixels[i]); let g = Double(pixels[i + 1]); let b = Double(pixels[i + 2])
+            let lum: Int = Int(0.299 * r + 0.587 * g + 0.114 * b)
+            let idx: Int = min(47, lum * 48 / 256)
+            bins[idx] += 1
         }
         return bins
     }
