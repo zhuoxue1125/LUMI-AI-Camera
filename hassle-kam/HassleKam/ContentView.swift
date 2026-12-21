@@ -844,6 +844,12 @@ final class ShutterSound {
         guard style != "off" else { return }
         // v1.4.4：真实相机快门录音（CC0，见 XCamShutterData 来源标注），
         // 干脆利落咔嚓；解码失败才回退合成/机身原声。
+        if stylePlayers[style] == nil, style.hasPrefix("orig_"),
+           let data = XCamAssets.shutterWAV(key: String(style.dropFirst("orig_".count))),
+           let player = try? AVAudioPlayer(data: data) {
+            player.prepareToPlay()
+            stylePlayers[style] = player
+        }
         if stylePlayers[style] == nil,
            let data = XCamShutterData.wav(style: style),
            let player = try? AVAudioPlayer(data: data) {
@@ -3338,7 +3344,9 @@ struct ContentView: View {
         ("classic", "机身原声"), ("hassel", "哈苏·镜间"), ("leica", "徕卡·布帘"),
         ("fuji", "富士·轻脆"), ("kodak", "柯达·胶片机"), ("afp", "新闻·连拍感"),
         ("nikon", "尼康·单反"), ("canon", "佳能·单反"), ("sony", "索尼·微单"),
-        ("rollei", "禄来·双反"), ("off", "关闭"),
+        ("rollei", "禄来·双反"),
+        ("orig_hassel", "原版哈苏"), ("orig_leica", "原版徕卡"), ("orig_kodak", "原版柯达"),
+        ("off", "关闭"),
     ]
 
     private var shutterStylePicker: some View {
