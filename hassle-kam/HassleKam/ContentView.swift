@@ -755,135 +755,101 @@ final class ShutterSound {
             fallback?.play()
         }
     }
+    // 真实相机快门声合成（查证特征）：宽带机械噪声峰值 1.2–4.8kHz、
+    // 起音 <5ms、总时长 28–52ms 量级、帘幕开/合两声咔嚓（第二声略低）、
+    // 单反另有反光板撞击的短促宽带 thud（非低频正弦）。禁止乐器感
+    // 低频正弦共振（旧版 bodyFreq 105–620Hz 正弦 = 咚咚声根因）。
+    // 实现：高通滤波白噪声瞬态（咔）+ 带通噪声短尾（嚓）+ 极短金属
+    // 噪声共振（2–3.5kHz 带通噪声，非正弦），品牌差异只在两声间隔、
+    // 亮度（高通截止）、反光板有无与尾巴长度。
     private static func makeStyleWAV(_ style: String) -> Data {
         let sampleRate = 44100
-        let duration: Double
+        // 两声间隔(s) / 亮度0-1 / 反光板强度 / 总时长
+        let gap: Double, bright: Double, mirror: Double, duration: Double
         switch style {
-        case "hassel": duration = 0.34   // 镜间快门 + 反光板沉响
-        case "kodak": duration = 0.42    // 胶片机：快门 + 过片
-        case "afp": duration = 0.30      // 新闻机连拍感：两记干脆
-        case "nikon": duration = 0.36    // 尼康单反：反光板 + 焦平面快门
-        case "canon": duration = 0.32    // 佳能单反：柔和两段
-        case "sony": duration = 0.26     // 索尼微单：短促帘幕
-        case "rollei": duration = 0.40   // 禄来双反：镜间快门 + 过片摇把
-        default: duration = 0.22
+        case "hassel": gap = 0.055; bright = 0.45; mirror = 0.9; duration = 0.30 // 镜间+反光板，沉但咔嚓分明
+        case "leica":  gap = 0.070; bright = 0.55; mirror = 0;   duration = 0.24 // 布帘两声柔和
+        case "fuji":   gap = 0.042; bright = 0.85; mirror = 0;   duration = 0.20 // 轻脆短促
+        case "kodak":  gap = 0.060; bright = 0.65; mirror = 0.2; duration = 0.34 // 胶片机+过片摩擦尾
+        case "afp":    gap = 0.038; bright = 0.80; mirror = 0.5; duration = 0.26 // 新闻机干脆
+        case "nikon":  gap = 0.048; bright = 0.70; mirror = 1.0; duration = 0.32 // 单反反光板+帘幕
+        case "canon":  gap = 0.058; bright = 0.60; mirror = 0.7; duration = 0.30
+        case "sony":   gap = 0.040; bright = 0.75; mirror = 0;   duration = 0.20 // 微单帘幕干净
+        case "rollei": gap = 0.052; bright = 0.50; mirror = 0;   duration = 0.32 // 双反镜间+摇把尾
+        default:       gap = 0.050; bright = 0.65; mirror = 0.3; duration = 0.24
         }
         let frames = Int(Double(sampleRate) * duration)
-        var samples = [Int16](repeating: 0, count: frames)
         var raw = [Double](repeating: 0, count: frames)
-        var rng: UInt64 = 0x2545F4914F6CDD1D
+        var rng: UInt64 = 0x9E3779B97F4A7C15
         func noise() -> Double {
             rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17
             return Double(Int64(bitPattern: rng % 20000)) / 10000.0 - 1.0
         }
-        // 一记快门声：噪声瞬态 + 机身共振（频率/衰减决定品牌性格）
-        func slap(_ t: Double, start: Double, noiseAmp: Double, noiseDecay: Double,
-                  bodyFreq: Double, bodyAmp: Double, bodyDecay: Double,
-                  ringFreq: Double = 0, ringAmp: Double = 0) -> Double {
-            guard t >= start else { return 0 }
-            let dt = t - start
-            var v = noise() * exp(-dt * noiseDecay) * noiseAmp
-            v += sin(2 * .pi * bodyFreq * dt) * exp(-dt * bodyDecay) * bodyAmp
-            if ringFreq > 0 { v += sin(2 * .pi * ringFreq * dt) * exp(-dt * 260) * ringAmp }
-            return v
-        }
-        for i in 0..<frames {
-            let t = Double(i) / Double(sampleRate)
-            var v = 0.0
-            switch style {
-            case "hassel":
-                // 哈苏镜间：反光板沉闷一记 + 叶片轻响，低频厚重
-                v += slap(t, start: 0, noiseAmp: 0.55, noiseDecay: 130,
-                          bodyFreq: 105, bodyAmp: 0.85, bodyDecay: 38)
-                v += slap(t, start: 0.045, noiseAmp: 0.30, noiseDecay: 300,
-                          bodyFreq: 210, bodyAmp: 0.30, bodyDecay: 70)
-                v += slap(t, start: 0.16, noiseAmp: 0.22, noiseDecay: 220,
-                          bodyFreq: 140, bodyAmp: 0.35, bodyDecay: 55)
-            case "leica":
-                // 徕卡 M 布帘：两声柔和低调的帘幕开合
-                v += slap(t, start: 0, noiseAmp: 0.42, noiseDecay: 200,
-                          bodyFreq: 320, bodyAmp: 0.28, bodyDecay: 90)
-                v += slap(t, start: 0.085, noiseAmp: 0.38, noiseDecay: 210,
-                          bodyFreq: 290, bodyAmp: 0.24, bodyDecay: 95)
-            case "fuji":
-                // 富士轻脆：短促清亮一记
-                v += slap(t, start: 0, noiseAmp: 0.70, noiseDecay: 340,
-                          bodyFreq: 620, bodyAmp: 0.30, bodyDecay: 150,
-                          ringFreq: 3400, ringAmp: 0.22)
-                v += slap(t, start: 0.05, noiseAmp: 0.35, noiseDecay: 380,
-                          bodyFreq: 540, bodyAmp: 0.18, bodyDecay: 170)
-            case "kodak":
-                // 柯达胶片机：快门咔哒 + 过片拨杆声
-                v += slap(t, start: 0, noiseAmp: 0.65, noiseDecay: 260,
-                          bodyFreq: 420, bodyAmp: 0.35, bodyDecay: 110,
-                          ringFreq: 2400, ringAmp: 0.15)
-                v += slap(t, start: 0.07, noiseAmp: 0.45, noiseDecay: 300,
-                          bodyFreq: 380, bodyAmp: 0.25, bodyDecay: 120)
-                if t >= 0.20 {  // 过片：一段摩擦噪声
-                    let dt = t - 0.20
-                    v += noise() * exp(-dt * 28) * 0.16 * (0.6 + 0.4 * sin(2 * .pi * 26 * dt))
-                }
-                v += slap(t, start: 0.33, noiseAmp: 0.30, noiseDecay: 320,
-                          bodyFreq: 500, bodyAmp: 0.15, bodyDecay: 160)
-            case "afp":
-                // 新闻机连拍感：两记干脆利落、间隔短
-                v += slap(t, start: 0, noiseAmp: 0.80, noiseDecay: 300,
-                          bodyFreq: 480, bodyAmp: 0.40, bodyDecay: 130,
-                          ringFreq: 2800, ringAmp: 0.18)
-                v += slap(t, start: 0.13, noiseAmp: 0.80, noiseDecay: 300,
-                          bodyFreq: 480, bodyAmp: 0.40, bodyDecay: 130,
-                          ringFreq: 2800, ringAmp: 0.18)
-            case "nikon":
-                // 尼康单反：反光板上翻沉响 + 快门帘幕 + 反光板落下
-                v += slap(t, start: 0, noiseAmp: 0.50, noiseDecay: 150,
-                          bodyFreq: 130, bodyAmp: 0.80, bodyDecay: 42)
-                v += slap(t, start: 0.055, noiseAmp: 0.55, noiseDecay: 280,
-                          bodyFreq: 360, bodyAmp: 0.32, bodyDecay: 100,
-                          ringFreq: 2600, ringAmp: 0.12)
-                v += slap(t, start: 0.17, noiseAmp: 0.42, noiseDecay: 180,
-                          bodyFreq: 150, bodyAmp: 0.55, bodyDecay: 50)
-            case "canon":
-                // 佳能单反：两段柔和、尾音圆润
-                v += slap(t, start: 0, noiseAmp: 0.45, noiseDecay: 190,
-                          bodyFreq: 240, bodyAmp: 0.45, bodyDecay: 65)
-                v += slap(t, start: 0.09, noiseAmp: 0.40, noiseDecay: 220,
-                          bodyFreq: 280, bodyAmp: 0.30, bodyDecay: 80)
-                v += slap(t, start: 0.20, noiseAmp: 0.25, noiseDecay: 200,
-                          bodyFreq: 190, bodyAmp: 0.30, bodyDecay: 60)
-            case "sony":
-                // 索尼微单：无反光板，帘幕开合短促干净
-                v += slap(t, start: 0, noiseAmp: 0.55, noiseDecay: 320,
-                          bodyFreq: 520, bodyAmp: 0.22, bodyDecay: 140,
-                          ringFreq: 3000, ringAmp: 0.14)
-                v += slap(t, start: 0.065, noiseAmp: 0.48, noiseDecay: 340,
-                          bodyFreq: 470, bodyAmp: 0.18, bodyDecay: 150)
-            case "rollei":
-                // 禄来双反：镜间快门轻响 + 摇把过片
-                v += slap(t, start: 0, noiseAmp: 0.38, noiseDecay: 240,
-                          bodyFreq: 300, bodyAmp: 0.30, bodyDecay: 85)
-                v += slap(t, start: 0.06, noiseAmp: 0.30, noiseDecay: 260,
-                          bodyFreq: 260, bodyAmp: 0.22, bodyDecay: 90)
-                if t >= 0.18 {
-                    let dt = t - 0.18
-                    v += noise() * exp(-dt * 22) * 0.13 * (0.5 + 0.5 * sin(2 * .pi * 18 * dt))
-                }
-                v += slap(t, start: 0.34, noiseAmp: 0.26, noiseDecay: 300,
-                          bodyFreq: 420, bodyAmp: 0.14, bodyDecay: 140)
-            default:
-                v += slap(t, start: 0, noiseAmp: 0.6, noiseDecay: 260,
-                          bodyFreq: 400, bodyAmp: 0.3, bodyDecay: 110)
+        // 一声咔嚓：高通噪声瞬态(起音<2ms) + 带通噪声短尾；全程无正弦
+        // 状态在闭包外按声独立维护，避免跨声串扰
+        func click(start: Double, amp: Double, brightScale: Double, tail: Double) {
+            let s0 = Int(start * Double(sampleRate))
+            var hpPrevIn = 0.0, hpPrevOut = 0.0
+            var bp1 = 0.0, bp2 = 0.0
+            // 高通系数：bright 越高截止越高、声音越亮脆
+            let hpA = 0.72 + 0.24 * bright * brightScale
+            let bpF = 0.32 + 0.30 * bright * brightScale  // 带通中心 ~2-3.5kHz
+            let n = Int(0.09 * Double(sampleRate))
+            for k in 0..<n {
+                let idx = s0 + k
+                guard idx < frames else { break }
+                let t = Double(k) / Double(sampleRate)
+                let w = noise()
+                let hp = hpA * (hpPrevOut + w - hpPrevIn)
+                hpPrevIn = w; hpPrevOut = hp
+                // 二阶带通（噪声共振，金属帘幕质感）
+                bp1 += bpF * (w - bp1)
+                bp2 += bpF * (bp1 - bp2)
+                let band = (bp1 - bp2) * 2.2
+                let env = exp(-t * tail) * (t < 0.0015 ? t / 0.0015 : 1.0)
+                raw[idx] += (hp * 0.85 + band * 0.55) * env * amp
             }
-            raw[i] = v
         }
-        // 音色打磨：低通去毛刺 + 软限幅 + 首尾淡入淡出，避免刺耳爆音
-        var lp = 0.0
+        // 反光板撞击：宽带噪声短 thud（低通噪声，仍非正弦咚声）
+        func mirrorSlap(start: Double, amp: Double) {
+            guard amp > 0 else { return }
+            let s0 = Int(start * Double(sampleRate))
+            var lp = 0.0
+            let n = Int(0.05 * Double(sampleRate))
+            for k in 0..<n {
+                let idx = s0 + k
+                guard idx < frames else { break }
+                let t = Double(k) / Double(sampleRate)
+                lp += 0.16 * (noise() - lp)
+                raw[idx] += lp * 2.4 * exp(-t * 95) * amp
+            }
+        }
+        mirrorSlap(start: 0, amp: mirror * 0.55)
+        click(start: mirror > 0 ? 0.012 : 0, amp: 1.0, brightScale: 1.0, tail: 150)
+        click(start: gap, amp: 0.82, brightScale: 0.82, tail: 175)  // 第二声略低略弱
+        if mirror > 0 { mirrorSlap(start: gap + 0.055, amp: mirror * 0.38) } // 反光板落下
+        if style == "kodak" || style == "rollei" {
+            // 过片摩擦尾：带通噪声扫动（非乐器音）
+            let s0 = Int(0.17 * Double(sampleRate))
+            var bp = 0.0
+            for k in 0..<Int(0.13 * Double(sampleRate)) {
+                let idx = s0 + k
+                guard idx < frames else { break }
+                let t = Double(k) / Double(sampleRate)
+                bp += (0.10 + 0.25 * t) * (noise() - bp)
+                raw[idx] += bp * 0.55 * exp(-t * 16) * (0.6 + 0.4 * sin(2 * .pi * 22 * t))
+            }
+            click(start: duration - 0.045, amp: 0.4, brightScale: 0.9, tail: 200)
+        }
+        if style == "afp" { click(start: 0.15, amp: 0.9, brightScale: 1.0, tail: 160)
+                            click(start: 0.15 + gap, amp: 0.75, brightScale: 0.85, tail: 180) }
+        // 软限幅 + 淡出，不做低通闷化（保留咔嚓高频）
+        var samples = [Int16](repeating: 0, count: frames)
         for i in 0..<frames {
-            lp += 0.38 * (raw[i] - lp)
-            var v = raw[i] * 0.55 + lp * 0.75
-            v = tanh(v * 1.15) * 0.92
-            let fadeIn = min(1.0, Double(i) / 90.0)
-            let fadeOut = min(1.0, Double(frames - i) / 1600.0)
-            samples[i] = Int16(max(-1.0, min(1.0, v * fadeIn * fadeOut)) * 29000)
+            var v = tanh(raw[i] * 1.25) * 0.94
+            let fadeOut = min(1.0, Double(frames - i) / 1200.0)
+            v *= fadeOut
+            samples[i] = Int16(max(-1.0, min(1.0, v)) * 30000)
         }
         var data = Data()
         func append32(_ x: UInt32) { var y = x.littleEndian; data.append(Data(bytes: &y, count: 4)) }
@@ -1728,6 +1694,7 @@ struct ContentView: View {
         .shadow(color: Color.black.opacity(0.5), radius: 4, x: 0, y: 2)
         .padding(.horizontal, 10)
         .padding(.top, 8).padding(.bottom, 2)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// 横屏：模式胶囊独占一行居中
@@ -1778,29 +1745,48 @@ struct ContentView: View {
         }
     }
 
-    /// 焦段刻度尺（抄安卓原版）：深色描边条 + 上下刻度线 + 选中圈
+    /// 焦段刻度尺（抄安卓原版）：深色描边条 + 上下刻度线 + 选中圈。
+    /// 固定高度 42，Canvas 不再撑满面板（v1.4.2 中间一大块黑面板的根因）。
+    /// 刻度随当前焦段变化：靠近当前变焦位置的刻度变长变亮（高斯权重），
+    /// 焦段中心处长刻度，捏合连续变焦时高亮带随之滚动。
     private var focalRuler: some View {
-        ZStack {
+        let focals = ["0.5×", "1×", "3×", "5×", "25×"]
+        let zoom = Double(max(0.5, min(25, camera.zoomFactor)))
+        // 对数插值求当前变焦在刻度条上的位置比例
+        let stops = [0.5, 1.0, 3.0, 5.0, 25.0]
+        let frac: Double = {
+            for i in 0..<(stops.count - 1) where zoom <= stops[i + 1] {
+                let t = (log(zoom) - log(stops[i])) / (log(stops[i + 1]) - log(stops[i]))
+                return (Double(i) + t) / Double(stops.count - 1)
+            }
+            return 1
+        }()
+        return ZStack {
             Canvas { ctx, size in
-                let step: CGFloat = 7
+                let step: CGFloat = 6
+                let centerX = 10 + (size.width - 20) * CGFloat(frac)
                 var x: CGFloat = 4
                 var i = 0
                 while x < size.width - 3 {
+                    let d = Double(x - centerX)
+                    let w = exp(-d * d / (2 * 26 * 26))  // 靠近当前焦段权重
                     let long = i % 5 == 0
-                    let len: CGFloat = long ? 7 : 4
+                    let len: CGFloat = (long ? 5 : 3) + CGFloat(w) * 6
                     var top = Path()
                     top.move(to: CGPoint(x: x, y: 1)); top.addLine(to: CGPoint(x: x, y: 1 + len))
                     var bot = Path()
                     bot.move(to: CGPoint(x: x, y: size.height - 1))
                     bot.addLine(to: CGPoint(x: x, y: size.height - 1 - len))
-                    let color = long ? palette.accent.opacity(0.55) : Color.white.opacity(0.32)
-                    ctx.stroke(top, with: .color(color), lineWidth: 0.8)
-                    ctx.stroke(bot, with: .color(color), lineWidth: 0.8)
+                    let color = w > 0.45 ? palette.accent.opacity(0.45 + 0.55 * w)
+                        : (long ? palette.accent.opacity(0.45) : Color.white.opacity(0.30))
+                    ctx.stroke(top, with: .color(color), lineWidth: w > 0.45 ? 1.2 : 0.8)
+                    ctx.stroke(bot, with: .color(color), lineWidth: w > 0.45 ? 1.2 : 0.8)
                     x += step; i += 1
                 }
             }
+            .frame(height: 42)
             HStack(spacing: 1) {
-                ForEach(["0.5×", "1×", "3×", "5×", "25×"], id: \.self) { focal in
+                ForEach(focals, id: \.self) { focal in
                     Button {
                         UISelectionFeedbackGenerator().selectionChanged()
                         setFocal(focal)
@@ -1822,7 +1808,7 @@ struct ContentView: View {
             }
             .padding(.horizontal, 4)
         }
-        .padding(.vertical, 3)
+        .frame(height: 42)
         .background(RoundedRectangle(cornerRadius: 12)
             .fill(LinearGradient(colors: [Color.black.opacity(0.66), palette.bodyTop.opacity(0.92)],
                                  startPoint: .top, endPoint: .bottom)))
@@ -2799,7 +2785,7 @@ struct ContentView: View {
                     Text(shootMode.desc)
                         .font(.system(size: 11.5)).foregroundColor(palette.dimText)
                         .padding(.top, 2)
-                    proSection("快门声音 SHUTTER")
+                    proSection("快门声 SHUTTER")
                     shutterStylePicker
                     Text(shutterStyle == "off" ? "已关闭快门声（系统支持时同时抑制系统快门声）。"
                          : "各品牌相机快门声，点选即试听；机身原声随当前皮肤。拍照时自动抑制系统快门声，只响所选声音（系统不支持抑制时可能叠加）。")
@@ -3098,10 +3084,19 @@ struct ContentView: View {
     // MARK: - Sheets
 
     private var settingsSheet: some View {
-        SettingsSheet(palette: palette, mode: xcamMode,
-                      volumeShutter: $volumeShutter, developAnim: $developAnim,
-                      shutterSoundOn: $shutterSoundOn, shutterStyle: $shutterStyle,
-                      autoLandscape: $autoLandscape)
+        // 设置界面随横屏转动：界面已横屏时系统自动转；旋转锁定下界面
+        // 未转时与取景 UI 同样手动旋转（自动横屏关时 controlRotation=0）
+        GeometryReader { geo in
+            SettingsSheet(palette: palette, mode: xcamMode,
+                          volumeShutter: $volumeShutter, developAnim: $developAnim,
+                          shutterSoundOn: $shutterSoundOn, shutterStyle: $shutterStyle,
+                          autoLandscape: $autoLandscape)
+            .frame(width: controlRotation == 0 ? geo.size.width : geo.size.height,
+                   height: controlRotation == 0 ? geo.size.height : geo.size.width)
+            .rotationEffect(.degrees(controlRotation))
+            .position(x: geo.size.width / 2, y: geo.size.height / 2)
+            .animation(.easeInOut(duration: 0.3), value: controlRotation)
+        }
         .presentationDetents([.medium, .large])
     }
 
@@ -3327,7 +3322,7 @@ struct SettingsSheet: View {
                     }
 
                     sectionTitle("拍摄 CAPTURE")
-                    EngravedToggle(title: "拍照提示音", isOn: $shutterSoundOn, palette: palette)
+                    EngravedToggle(title: "快门声", isOn: $shutterSoundOn, palette: palette)
                     Text("各品牌相机快门声，点选即试听，与专业面板同步；关闭后不播放（系统支持时同时抑制系统快门声）。边框选择与边框文字在取景界面右下「边框」里。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)],
@@ -3377,10 +3372,10 @@ struct SettingsSheet: View {
                         HStack {
                             EngravedLabel(text: "X CAMERA", size: 12, color: palette.bodyText, tracking: 3)
                             Spacer()
-                            Text("1.4.2").font(.system(size: 13, weight: .bold, design: .monospaced))
+                            Text("1.4.3").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("X相机 v1.4.2：横屏满幅、焦段刻度尺、十种品牌快门声（自动抑制系统声）、自动横屏开关、手动对焦滑块在取景器下方、专业面板点外收起。柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("X相机 v1.4.3：焦段刻度尺固定高度不再撑成大黑块、刻度随焦段变长变亮、真实快门咔嚓声（帘幕两声宽带噪声，十种品牌）、设置界面随横屏转动。柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
