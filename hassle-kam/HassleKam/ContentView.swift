@@ -2605,6 +2605,20 @@ struct ContentView: View {
                 ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     LazyVStack(spacing: 7) {
+                        filterSectionTitle("★ iPhone 精选 / 人像")
+                        ForEach(FilmPreset.all.filter { $0.id.hasPrefix("iphone_") && !hiddenLUTs.contains("generic:\($0.id)") }) { preset in
+                            filterRow(preset.name, note: preset.sceneNote,
+                                      selected: !logOn && settings.lutChoice == "none"
+                                          && settings.presetId == preset.id) {
+                                selectPreset(preset)
+                            }
+                            .id("iphone:\(preset.id)")
+                            .contextMenu {
+                                Button(role: .destructive) { hideLUT("generic:\(preset.id)") } label: {
+                                    Label("删除此滤镜", systemImage: "trash")
+                                }
+                            }
+                        }
                         filterSectionTitle("\(xcamMode.name)系列")
                         ForEach(xcamMode.seriesPresets.filter { !hiddenLUTs.contains("preset:\($0.id)") }) { preset in
                             let selected = !logOn && settings.presetId == preset.id
@@ -3170,6 +3184,29 @@ struct ContentView: View {
                     Text(shootMode.desc)
                         .font(.system(size: 11.5)).foregroundColor(palette.dimText)
                         .padding(.top, 2)
+                    proSection("胶片冲洗暗房 DARKROOM")
+                    Button {
+                        showPro = false
+                        showDarkroom = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "testtube.2").foregroundColor(palette.accent)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("81 波段光谱冲洗").font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundColor(palette.bodyText)
+                                Text("导入照片 · 胶片×相纸 · 放大机滤色 · 片边 · 观片台")
+                                    .font(.system(size: 11)).foregroundColor(palette.dimText)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                                .foregroundColor(palette.dimText)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.25)))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.hairline, lineWidth: 1))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                     proSection("快门声 SHUTTER")
                     shutterStylePicker
                     Text(shutterStyle == "off" ? "已关闭快门声（系统支持时同时抑制系统快门声）。"
