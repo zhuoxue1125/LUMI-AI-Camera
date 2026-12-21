@@ -956,7 +956,7 @@ struct ContentView: View {
     @AppStorage("xcam.hdrOn") private var hdrOn = true
     @State private var showSkinPicker = false
     @State private var showFilterPicker = false
-    @State private var selectedFocal = "23"
+    @State private var selectedFocal = "1×"
     @State private var showPro = false
     @State private var showSettings = false
     @State private var showGallery = false
@@ -1519,9 +1519,9 @@ struct ContentView: View {
                 .buttonStyle(.plain)
             }
             Spacer(minLength: 4)
-            // 焦段刻度 15 23 70 131 25×（23 默认品牌色圈高亮）
+            // 焦段倍率刻度 0.5× 1× 3× 5× 25×（1× 默认品牌色圈高亮）
             HStack(spacing: 11) {
-                ForEach(["15", "23", "70", "131", "25×"], id: \.self) { focal in
+                ForEach(["0.5×", "1×", "3×", "5×", "25×"], id: \.self) { focal in
                     Button {
                         UISelectionFeedbackGenerator().selectionChanged()
                         setFocal(focal)
@@ -1559,24 +1559,24 @@ struct ContentView: View {
             return true
         }
         switch focal {
-        case "15":
+        case "0.5×":
             if !lens(.builtInUltraWideCamera, "0.5×") { camera.setZoom(1) }
             else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { camera.setZoom(1) } }
-        case "23":
+        case "1×":
             if !lens(.builtInWideAngleCamera, "1×") { camera.setZoom(1) }
             else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { camera.setZoom(1) } }
-        case "70":
-            if lens(.builtInTelephotoCamera, "长焦") {
+        case "3×":
+            if lens(.builtInTelephotoCamera, "3×") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { camera.setZoom(1) }
             } else { camera.setZoom(3) }
-        case "131":
+        case "5×":
             // 先切长焦镜头再在其上变焦（此前停留在当前镜头数字放大，
             // 且切镜头后对焦状态残留导致点按对焦没反应）
-            if lens(.builtInTelephotoCamera, "长焦") {
+            if lens(.builtInTelephotoCamera, "5×") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { camera.setZoom(1.9) }
             } else { camera.setZoom(5.7) }
         default:
-            if lens(.builtInTelephotoCamera, "长焦") {
+            if lens(.builtInTelephotoCamera, "25×") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { camera.setZoom(8.3) }
             } else { camera.setZoom(25) }
         }

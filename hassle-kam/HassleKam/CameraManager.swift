@@ -201,7 +201,7 @@ final class CameraManager: NSObject, ObservableObject {
         let types: [(String, AVCaptureDevice.DeviceType)] = [
             ("0.5×", .builtInUltraWideCamera),
             ("1×", .builtInWideAngleCamera),
-            ("长焦", .builtInTelephotoCamera),
+            ("3×", .builtInTelephotoCamera),
         ]
         availableLenses = types.filter {
             AVCaptureDevice.default($0.1, for: .video, position: .back) != nil
@@ -276,7 +276,10 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     private func applyConnectionSettings(position pos: AVCaptureDevice.Position) {
-        let angle = connectionRotationAngle
+        // 前摄传感器安装方向与后摄相反：旋转角取镜像（竖屏后摄90°→前摄270°），
+        // 否则前摄画面 90° 翻转。横屏 0/180 镜像后不变。
+        let baseAngle = connectionRotationAngle
+        let angle = pos == .front ? (360 - baseAngle).truncatingRemainder(dividingBy: 360) : baseAngle
         for output in [videoOutput, movieOutput, photoOutput] as [AVCaptureOutput] {
             guard let conn = output.connection(with: .video) else { continue }
             if #available(iOS 17.0, *) {
