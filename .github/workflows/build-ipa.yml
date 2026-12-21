@@ -59,7 +59,7 @@ jobs:
   # ---------------------------------------------------------------------------
   build:
     name: 编译未签名 ipa
-    runs-on: macos-15
+    runs-on: macos-26-intel
     needs: preflight
     timeout-minutes: 45
 
