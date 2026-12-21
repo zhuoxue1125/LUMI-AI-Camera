@@ -1,5 +1,5 @@
 // 原版 X相机 assets/kodak_luts 80 条 bin LUT 全内嵌（用户分享文件，作者公开可修改）。
-// 原始 33 点 uint8 RGB 立方体，三线性重采样为 25 点 base64 内嵌（数据分 10 文件，构建通道限流）。
+// 原始 33 点 uint8 RGB 立方体，全精度 33 点 base64 内嵌（v1.3.1 起不重采样）（数据分 10 文件，构建通道限流）。
 import Foundation
 
 enum BinLUTs {
@@ -100,8 +100,8 @@ enum BinLUTs {
     static func cube(_ id: String) -> CubeLUT? {
         if let c = cache[id] { return c }
         guard let b64 = data[id], let raw = Data(base64Encoded: b64),
-              raw.count == 25 * 25 * 25 * 3 else { return nil }
-        var floats = [Float](); floats.reserveCapacity(25 * 25 * 25 * 4)
+              raw.count == 33 * 33 * 33 * 3 else { return nil }
+        var floats = [Float](); floats.reserveCapacity(33 * 33 * 33 * 4)
         var i = 0
         while i < raw.count {
             floats.append(Float(raw[i]) / 255.0)
@@ -109,7 +109,7 @@ enum BinLUTs {
             floats.append(Float(raw[i + 2]) / 255.0)
             floats.append(1.0); i += 3
         }
-        let cube = CubeLUT(id: "bin:\(id)", name: entry(id)?.name ?? id, size: 25,
+        let cube = CubeLUT(id: "bin:\(id)", name: entry(id)?.name ?? id, size: 33,
                            data: floats.withUnsafeBufferPointer { Data(buffer: $0) })
         cache[id] = cube
         return cube

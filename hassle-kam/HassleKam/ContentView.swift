@@ -1407,7 +1407,7 @@ struct ContentView: View {
             if showSkinPicker { skinPickerOverlay.transition(.opacity) }
             if showFilterPicker { filterPickerOverlay.transition(.opacity) }
             if showDevelop, let img = developSnapshot {
-                DevelopingCard(image: img, mode: developMode, progress: developProgress)
+                DevelopingCard(image: img, mode: developMode) { finishDevelop() }
                     .transition(.opacity)
                     .onTapGesture { finishDevelop() }
             }
@@ -1415,18 +1415,6 @@ struct ContentView: View {
         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: showPro)
         .animation(.easeInOut(duration: 0.22), value: showSkinPicker)
         .animation(.easeInOut(duration: 0.22), value: showFilterPicker)
-        .onReceive(Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()) { _ in
-            guard showDevelop else { return }
-            if developProgress < 1 {
-                // 显影总时长约 1.4 秒（原 2.8+0.8 秒，用户嫌慢）
-                developProgress = min(1, developProgress + (1.0 / 30.0) / 1.25)
-                if developProgress >= 1 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        if developProgress >= 1 { finishDevelop() }
-                    }
-                }
-            }
-        }
     }
 
     // MARK: - 安卓式取景 UI（顶部胶囊 / 品牌刻字 / 模式胶囊+焦段 / 强度颗粒 / 参数条 / 快门区）
@@ -3212,7 +3200,16 @@ struct GallerySheet: View {
 struct DevelopingCard: View {
     let image: UIImage
     let mode: XCamMode
-    let progress: Double   // 0...1
+    var onFinish: () -> Void = {}
+    // 流畅度：TimelineView 按显示刷新率驱动（60/120fps），进度由时间推导，
+    // 不再用 30fps Timer 刷 @State；底图/负片开场预渲染一次，逐帧只做图层合成。
+    @State private var startDate = Date()
+    @State private var baseImage: UIImage? = nil
+    @State private var negImage: UIImage? = nil
+    @State private var finished = false
+    private var progress: Double {
+        min(1, max(0, Date().timeIntervalSince(startDate) / 1.25))
+    }
 
     private var accent: Color { hkPalette(for: mode).accent }
     private var bgColors: [Color] {
@@ -3262,6 +3259,7 @@ struct DevelopingCard: View {
     }
 
     var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 120.0)) { _ in
         ZStack {
             LinearGradient(colors: bgColors, startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
@@ -3312,6 +3310,52 @@ struct DevelopingCard: View {
             .padding(.horizontal, 28)
         }
         .contentShape(Rectangle())
+        }
+        .onAppear {
+            startDate = Date()
+            prerender()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.42) {
+                if !finished { finished = true; onFinish() }
+            }
+        }
+    }
+
+    /// 预渲染：底图降到 720 长边、负片（反色+色罩）一次 CI 渲染，逐帧零 CI。
+    private func prerender() {
+        let src = image
+        let m = mode
+        DispatchQueue.global(qos: .userInitiated).async {
+            let base = src.downscaled(maxDimension: 720)
+            var neg: UIImage? = nil
+            if m == .kodak || m == .leica || m == .afp || m == .fuji,
+               let ci = CIImage(image: base) {
+                var img = ci.applyingFilter("CIColorInvert")
+                let sat: Double = m == .kodak ? 0.8 : (m == .leica ? 0 : (m == .afp ? 0.7 : 0.55))
+                let hue: Double = m == .kodak ? -16 : (m == .afp ? 22 : (m == .fuji ? 10 : 0))
+                img = img.applyingFilter("CIColorControls",
+                                         parameters: [kCIInputSaturationKey: sat,
+                                                      kCIInputBrightnessKey: -0.05])
+                if hue != 0 {
+                    img = img.applyingFilter("CIHueAdjust",
+                                             parameters: [kCIInputAngleKey: hue * .pi / 180])
+                }
+                let tint: (Double, Double, Double) = m == .kodak ? (0.91, 0.69, 0.42)
+                    : (m == .leica ? (0.23, 0.02, 0.03)
+                    : (m == .afp ? (0.08, 0.27, 0.49) : (0.60, 0.72, 0.66)))
+                let color = CIImage(color: CIColor(red: tint.0, green: tint.1, blue: tint.2, alpha: 0.36))
+                    .cropped(to: img.extent)
+                img = color.applyingFilter("CIMultiplyBlendMode",
+                                           parameters: [kCIInputBackgroundImageKey: img])
+                let ctx = CIContext(options: [.cacheIntermediates: false])
+                if let cg = ctx.createCGImage(img, from: img.extent) {
+                    neg = UIImage(cgImage: cg, scale: base.scale, orientation: base.imageOrientation)
+                }
+            }
+            DispatchQueue.main.async {
+                baseImage = base
+                negImage = neg
+            }
+        }
     }
 
     private var ticker: some View {
@@ -3331,11 +3375,9 @@ struct DevelopingCard: View {
 
     private var photoCard: some View {
         ZStack {
-            // 正片底层（随进度恢复饱和/对比/清晰）
-            Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
-                .saturation(0.45 + 0.55 * progress)
-                .contrast(0.90 + 0.10 * progress)
-                .blur(radius: (1 - progress) * 1.6)
+            // 正片底层（预渲染图，逐帧只合成；灰雾罩随进度淡出模拟饱和恢复）
+            Image(uiImage: baseImage ?? image).resizable().aspectRatio(contentMode: .fit)
+            Color(white: 0.45).opacity(0.28 * (1 - progress)).blendMode(.saturation)
             brandOverlay
         }
         .frame(maxHeight: 470)
@@ -3351,6 +3393,7 @@ struct DevelopingCard: View {
             }
         }
         .shadow(color: .black.opacity(0.65), radius: 22, x: 0, y: 10)
+        .drawingGroup()
     }
 
     @ViewBuilder
@@ -3445,12 +3488,8 @@ struct DevelopingCard: View {
     }
 
     private func negativeLayer(tint: Color, hue: Double, saturation: Double) -> some View {
-        Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
-            .colorInvert()
-            .saturation(saturation)
-            .hueRotation(.degrees(hue))
-            .brightness(-0.05)
-            .overlay(tint.opacity(0.36).blendMode(.multiply))
+        // 预渲染负片（prerender 里一次 CI），未就绪时退回原图
+        Image(uiImage: negImage ?? baseImage ?? image).resizable().aspectRatio(contentMode: .fit)
     }
 
     private var sprockets: some View {
@@ -3597,5 +3636,17 @@ struct ApertureBlades: Shape {
         }
         p.closeSubpath()
         return p
+    }
+}
+
+extension UIImage {
+    /// 降采样到长边上限（显影动画预渲染用，避免全尺寸图逐帧合成）。
+    func downscaled(maxDimension: CGFloat) -> UIImage {
+        let longest = max(size.width, size.height)
+        guard longest > maxDimension else { return self }
+        let scale = maxDimension / longest
+        let newSize = CGSize(width: size.width * scale, height: size.height * scale)
+        let renderer = UIGraphicsImageRenderer(size: newSize)
+        return renderer.image { _ in draw(in: CGRect(origin: .zero, size: newSize)) }
     }
 }
