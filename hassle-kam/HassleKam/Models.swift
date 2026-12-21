@@ -1802,13 +1802,13 @@ struct DarkroomView: View {
             let small = downscale(source, maxSide: 1400)
             var out = SpectralDarkroom.develop(small, film: f, paper: p, cyan: c, magenta: m,
                                                yellow: y, exposure: e, contrast: ct)
-            if edge == "半格", let out, let second {
+            if edge == "半格", let current = out, let second {
                 let secondOut = SpectralDarkroom.develop(downscale(second, maxSide: 1400), film: f, paper: p,
                                                          cyan: c, magenta: m, yellow: y,
                                                          exposure: e, contrast: ct) ?? second
-                out = SpectralDarkroom.halfFrameComposite(out, secondOut, label: f.name.uppercased())
-            } else if let out {
-                out = SpectralDarkroom.addFilmEdge(out, format: edge, label: f.name.uppercased())
+                out = SpectralDarkroom.halfFrameComposite(current, secondOut, label: f.name.uppercased())
+            } else if let current = out {
+                out = SpectralDarkroom.addFilmEdge(current, format: edge, label: f.name.uppercased())
             }
             DispatchQueue.main.async {
                 preview = out
