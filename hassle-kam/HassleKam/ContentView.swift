@@ -8,6 +8,7 @@ import CoreMotion
 import CoreImage
 import UIKit
 import UniformTypeIdentifiers
+import Speech
 
 // MARK: - Palette
 
@@ -708,6 +709,105 @@ final class VolumeShutterMonitor: NSObject, ObservableObject {
     }
 }
 
+
+/// 语音识别快门：Speech 中文识别，听到「拍照」或「茄子」触发快门。
+/// 防重复触发间隔 2.5 秒；触发/出错后重启识别会话清空上下文，
+/// 避免同一句被 partial 结果反复命中。
+final class VoiceShutterMonitor: NSObject, ObservableObject {
+    @Published var triggerCount = 0
+    @Published var statusText: String? = nil
+    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
+    private let engine = AVAudioEngine()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var lastFire: Date = .distantPast
+    private(set) var running = false
+
+    func start() {
+        guard !running else { return }
+        SFSpeechRecognizer.requestAuthorization { [weak self] status in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard status == .authorized else {
+                    self.statusText = "语音识别未授权，请在系统设置里允许"
+                    return
+                }
+                AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                    DispatchQueue.main.async {
+                        if granted { self.beginSession() }
+                        else { self.statusText = "麦克风未授权，语音快门不可用" }
+                    }
+                }
+            }
+        }
+    }
+
+    private func beginSession() {
+        guard !running, let recognizer, recognizer.isAvailable else {
+            if recognizer?.isAvailable == false { statusText = "中文语音识别暂不可用" }
+            return
+        }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .measurement,
+                                    options: [.duckOthers, .defaultToSpeaker])
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            let req = SFSpeechAudioBufferRecognitionRequest()
+            req.shouldReportPartialResults = true
+            if recognizer.supportsOnDeviceRecognition {
+                req.requiresOnDeviceRecognition = true
+            }
+            request = req
+            let input = engine.inputNode
+            let format = input.outputFormat(forBus: 0)
+            input.removeTap(onBus: 0)
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+                self?.request?.append(buffer)
+            }
+            engine.prepare()
+            try engine.start()
+            running = true
+            statusText = "语音快门监听中，说「拍照」或「茄子」"
+            task = recognizer.recognitionTask(with: req) { [weak self] result, error in
+                guard let self else { return }
+                if let text = result?.bestTranscription.formattedString,
+                   text.contains("拍照") || text.contains("茄子") {
+                    let now = Date()
+                    if now.timeIntervalSince(self.lastFire) > 2.5 {
+                        self.lastFire = now
+                        DispatchQueue.main.async { self.triggerCount += 1 }
+                    }
+                    self.restart()  // 清空上下文，防同一句重复触发
+                    return
+                }
+                if error != nil || result?.isFinal == true {
+                    self.restart()
+                }
+            }
+        } catch {
+            statusText = "语音快门启动失败"
+            stop()
+        }
+    }
+
+    private func restart() {
+        let wasRunning = running
+        stop()
+        guard wasRunning else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.beginSession()
+        }
+    }
+
+    func stop() {
+        running = false
+        task?.cancel(); task = nil
+        request?.endAudio(); request = nil
+        if engine.isRunning { engine.stop() }
+        engine.inputNode.removeTap(onBus: 0)
+    }
+}
+
 /// Per-mode shutter sounds: real wav recordings embedded in XCamData
 /// (Kodak wind-on / Leica crisp / Hasselblad mirror slap; AFP borrows Leica).
 /// Falls back to a synthesized click if decoding ever fails.
@@ -1028,6 +1128,7 @@ struct ContentView: View {
     @StateObject private var level = LevelManager()
     @StateObject private var volumeMonitor = VolumeShutterMonitor()
     @StateObject private var motionOrientation = MotionOrientationMonitor()
+    @StateObject private var voiceShutter = VoiceShutterMonitor()
 
     private enum Phase { case picker, camera }
     @State private var phase: Phase = .camera  // 冷启动直接进上次机身取景（currentModeKey 持久化），选择机身页只从左上入口手动进
@@ -1050,6 +1151,7 @@ struct ContentView: View {
     @AppStorage("xcam.developAnim") private var developAnim = true
     @AppStorage("xcam.shutterSound") private var shutterSoundOn = true
     @AppStorage("xcam.shutterStyle") private var shutterStyle = "classic"  // classic/hassel/leica/fuji/kodak/afp/nikon/canon/sony/rollei/off
+    @AppStorage("xcam.voiceShutter") private var voiceShutterOn = false  // 语音识别快门：拍照/茄子
     @AppStorage("xcam.autoLandscape") private var autoLandscape = true  // 关：界面不随握持旋转（躺床上用）
     @AppStorage("xcam.portraitBlur") private var portraitBlurStored = false
     @State private var developProgress: Double = 1
@@ -1162,6 +1264,7 @@ struct ContentView: View {
             applyStoredConfig()
             camera.start()
             volumeMonitor.enabled = volumeShutter
+            if voiceShutterOn { voiceShutter.start() }
             if showLevel { level.start() }
         }
         .onChange(of: motionOrientation.orientation) { o in
@@ -1198,6 +1301,15 @@ struct ContentView: View {
         }
         .onChange(of: volumeMonitor.triggerCount) { _ in
             if volumeShutter && phase == .camera { doCapture() }
+        }
+        .onChange(of: voiceShutterOn) { on in
+            if on { voiceShutter.start() } else { voiceShutter.stop() }
+        }
+        .onChange(of: voiceShutter.triggerCount) { _ in
+            if voiceShutterOn && phase == .camera { doCapture() }
+        }
+        .onChange(of: voiceShutter.statusText) { text in
+            if let text { camera.statusText = text }
         }
         .onChange(of: camera.developToken) { _ in
             guard developAnim, phase == .camera, let img = camera.developImage else { return }
@@ -3094,7 +3206,7 @@ struct ContentView: View {
             SettingsSheet(palette: palette, mode: xcamMode,
                           volumeShutter: $volumeShutter, developAnim: $developAnim,
                           shutterSoundOn: $shutterSoundOn, shutterStyle: $shutterStyle,
-                          autoLandscape: $autoLandscape)
+                          autoLandscape: $autoLandscape, voiceShutter: $voiceShutterOn)
             .frame(width: controlRotation == 0 ? geo.size.width : geo.size.height,
                    height: controlRotation == 0 ? geo.size.height : geo.size.width)
             .rotationEffect(.degrees(controlRotation))
@@ -3252,6 +3364,7 @@ struct SettingsSheet: View {
     @Binding var shutterSoundOn: Bool
     @Binding var shutterStyle: String
     @Binding var autoLandscape: Bool
+    @Binding var voiceShutter: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var iconMessage: String? = nil
     @State private var currentIcon: String? = UIApplication.shared.alternateIconName
@@ -3352,6 +3465,9 @@ struct SettingsSheet: View {
                     }
                     EngravedToggle(title: "自动横屏", isOn: $autoLandscape, palette: palette)
                     Text("开启时横握手机界面文字图标跟随旋转；关闭后锁定竖屏，躺床上玩不会转来转去。")
+                        .font(.system(size: 11)).foregroundColor(palette.dimText)
+                    EngravedToggle(title: "语音识别快门", isOn: $voiceShutter, palette: palette)
+                    Text("开启后说「拍照」或「茄子」自动拍照（中文语音识别，需麦克风与语音识别权限）。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
                     EngravedToggle(title: "音量键快门", isOn: $volumeShutter, palette: palette)
                     EngravedToggle(title: "显影动画", isOn: $developAnim, palette: palette)

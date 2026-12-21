@@ -17,7 +17,9 @@
 	<key>NSCameraUsageDescription</key><string>X相机 需要相机权限进行取景拍摄</string>
 	<key>NSPhotoLibraryAddUsageDescription</key><string>X相机 需要相册权限保存照片</string>
 	<key>NSPhotoLibraryUsageDescription</key><string>X相机 需要相册权限查看与二次处理照片</string>
-	<key>NSMicrophoneUsageDescription</key><string>X相机 需要麦克风权限录制实况照片声音</string>
+	<key>NSMicrophoneUsageDescription</key><string>X相机 需要麦克风权限录制实况照片声音与语音识别快门</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>X相机 需要语音识别权限，听到「拍照」或「茄子」时自动拍照，可在设置中关闭。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 	<key>UILaunchStoryboardName</key><string></string>
