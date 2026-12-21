@@ -1123,6 +1123,40 @@ struct BodyIllustration: View {
 
 // MARK: - Main view
 
+
+/// 焦段刻度线：靠近当前变焦位置的刻度变长变亮（高斯权重），
+/// 捏合连续变焦时高亮带随 frac 滚动。独立视图避免类型检查超时。
+struct FocalTicksView: View {
+    let frac: Double
+    let accent: Color
+    var body: some View {
+        Canvas { ctx, size in
+            let centerX: CGFloat = 10 + (size.width - 20) * CGFloat(frac)
+            var x: CGFloat = 4
+            var i = 0
+            while x < size.width - 3 {
+                let d = Double(x - centerX)
+                let w: Double = exp(-d * d / 1352.0)
+                let long = i % 5 == 0
+                let len: CGFloat = (long ? 5 : 3) + CGFloat(w) * 6
+                var top = Path()
+                top.move(to: CGPoint(x: x, y: 1))
+                top.addLine(to: CGPoint(x: x, y: 1 + len))
+                var bot = Path()
+                bot.move(to: CGPoint(x: x, y: size.height - 1))
+                bot.addLine(to: CGPoint(x: x, y: size.height - 1 - len))
+                let color: Color = w > 0.45 ? accent.opacity(0.45 + 0.55 * w)
+                    : (long ? accent.opacity(0.45) : Color.white.opacity(0.30))
+                let lw: CGFloat = w > 0.45 ? 1.2 : 0.8
+                ctx.stroke(top, with: .color(color), lineWidth: lw)
+                ctx.stroke(bot, with: .color(color), lineWidth: lw)
+                x += 6
+                i += 1
+            }
+        }
+    }
+}
+
 struct ContentView: View {
     @StateObject private var camera = CameraManager()
     @StateObject private var level = LevelManager()
@@ -1866,44 +1900,22 @@ struct ContentView: View {
     /// 固定高度 42，Canvas 不再撑满面板（v1.4.2 中间一大块黑面板的根因）。
     /// 刻度随当前焦段变化：靠近当前变焦位置的刻度变长变亮（高斯权重），
     /// 焦段中心处长刻度，捏合连续变焦时高亮带随之滚动。
-    private var focalRuler: some View {
-        let focals = ["0.5×", "1×", "3×", "5×", "25×"]
+    private var focalFrac: Double {
         let zoom = Double(max(0.5, min(25, camera.zoomFactor)))
-        // 对数插值求当前变焦在刻度条上的位置比例
         let stops = [0.5, 1.0, 3.0, 5.0, 25.0]
-        let frac: Double = {
-            for i in 0..<(stops.count - 1) where zoom <= stops[i + 1] {
-                let t = (log(zoom) - log(stops[i])) / (log(stops[i + 1]) - log(stops[i]))
-                return (Double(i) + t) / Double(stops.count - 1)
-            }
-            return 1
-        }()
-        return ZStack {
-            Canvas { ctx, size in
-                let step: CGFloat = 6
-                let centerX = 10 + (size.width - 20) * CGFloat(frac)
-                var x: CGFloat = 4
-                var i = 0
-                while x < size.width - 3 {
-                    let d = Double(x - centerX)
-                    let w = exp(-d * d / (2 * 26 * 26))  // 靠近当前焦段权重
-                    let long = i % 5 == 0
-                    let len: CGFloat = (long ? 5 : 3) + CGFloat(w) * 6
-                    var top = Path()
-                    top.move(to: CGPoint(x: x, y: 1)); top.addLine(to: CGPoint(x: x, y: 1 + len))
-                    var bot = Path()
-                    bot.move(to: CGPoint(x: x, y: size.height - 1))
-                    bot.addLine(to: CGPoint(x: x, y: size.height - 1 - len))
-                    let color = w > 0.45 ? palette.accent.opacity(0.45 + 0.55 * w)
-                        : (long ? palette.accent.opacity(0.45) : Color.white.opacity(0.30))
-                    ctx.stroke(top, with: .color(color), lineWidth: w > 0.45 ? 1.2 : 0.8)
-                    ctx.stroke(bot, with: .color(color), lineWidth: w > 0.45 ? 1.2 : 0.8)
-                    x += step; i += 1
-                }
-            }
-            .frame(height: 42)
+        for i in 0..<(stops.count - 1) where zoom <= stops[i + 1] {
+            let t = (log(zoom) - log(stops[i])) / (log(stops[i + 1]) - log(stops[i]))
+            return (Double(i) + t) / Double(stops.count - 1)
+        }
+        return 1
+    }
+
+    private var focalRuler: some View {
+        ZStack {
+            FocalTicksView(frac: focalFrac, accent: palette.accent)
+                .frame(height: 42)
             HStack(spacing: 1) {
-                ForEach(focals, id: \.self) { focal in
+                ForEach(["0.5×", "1×", "3×", "5×", "25×"], id: \.self) { focal in
                     Button {
                         UISelectionFeedbackGenerator().selectionChanged()
                         setFocal(focal)
