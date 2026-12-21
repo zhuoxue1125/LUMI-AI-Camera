@@ -1,4 +1,4 @@
-// 原版 X相机 assets/kodak_luts 80 条 bin LUT 全内嵌（用户分享文件，作者公开可修改）。
+// 原版 zcam assets/kodak_luts 80 条 bin LUT 全内嵌（用户分享文件，作者公开可修改）。
 // 原始 33 点 uint8 RGB 立方体，全精度 33 点 base64 内嵌（v1.3.1 起不重采样）（数据分 10 文件，构建通道限流）。
 import Foundation
 
@@ -86,6 +86,16 @@ enum BinLUTs {
         Entry(id: "vision50d_p", name: "Vision50D P", group: "柯达"),
         Entry(id: "yellow_black", name: "法新社-黄黑", group: "法新社"),
     ]
+    /// 柯达精简：80 条里柯达变体过多（Vision200T/P/V1、50D/P、Ektar25/Paper/Ep…），
+    /// 列表与滑动循环只保留代表作；其余品牌全留。数据仍内嵌，旧选择不失效。
+    static let kodakSlim: Set<String> = [
+        "portra400", "gold200", "ektar100", "kodachrome64",
+        "vision250d", "vision500t", "cinestill50d", "trix400",
+        "ultramax400", "aerochrome", "ektachrome100", "tmax100",
+    ]
+    static var curated: [Entry] {
+        all.filter { $0.group != "柯达" || kodakSlim.contains($0.id) }
+    }
     private static var cache: [String: CubeLUT] = [:]
     private static let data: [String: String] = {
         var d: [String: String] = [:]

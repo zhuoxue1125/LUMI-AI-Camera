@@ -42,7 +42,7 @@ enum AspectMode: String, CaseIterable, Identifiable {
 
 /// zcam五机身皮肤：柯达 / 徕卡 / 哈苏 / 法新社 / 富士，各自独立预设（LUT、画幅、边框、EV、颗粒…）。
 enum XCamMode: String, CaseIterable, Identifiable {
-    case kodak, leica, hassel, afp, fuji
+    case kodak, leica, hassel, afp, fuji, ricoh, pana
     var id: String { rawValue }
 
     var name: String {
@@ -52,6 +52,8 @@ enum XCamMode: String, CaseIterable, Identifiable {
         case .hassel: return "哈苏"
         case .afp: return "法新社"
         case .fuji: return "富士"
+        case .ricoh: return "理光"
+        case .pana: return "松下"
         }
     }
     var englishName: String {
@@ -61,6 +63,8 @@ enum XCamMode: String, CaseIterable, Identifiable {
         case .hassel: return "HASSELBLAD"
         case .afp: return "AFP"
         case .fuji: return "FUJIFILM"
+        case .ricoh: return "RICOH GR"
+        case .pana: return "LUMIX"
         }
     }
     var tagline: String {
@@ -70,6 +74,8 @@ enum XCamMode: String, CaseIterable, Identifiable {
         case .hassel: return "XPan Chrome · 65:24 宽幅"
         case .afp: return "强红 · 新闻纪实"
         case .fuji: return "经典负片 · 胶片模拟"
+        case .ricoh: return "GR 正片 · 街头快拍"
+        case .pana: return "V-Log · 电影色彩"
         }
     }
     var desc: String {
@@ -79,6 +85,8 @@ enum XCamMode: String, CaseIterable, Identifiable {
         case .hassel: return "XPan Chrome LUT + 65:24 宽幅，反光板快门声"
         case .afp: return "AFP 强红 LUT（红留色、其余压灰）+ 新闻白边"
         case .fuji: return "胶片模拟（经典负片/Velvia/ETERNA 等）+ 红银机身"
+        case .ricoh: return "GR 正片/负片/森山黑白 + 快拍对焦刻度，街头一按即走"
+        case .pana: return "V-Log 转 709 / LUMIX 自然 / L.Monochrome，菜单式操控"
         }
     }
     /// 内置 LUT 键（XCamAssets）与显示名
@@ -90,6 +98,8 @@ enum XCamMode: String, CaseIterable, Identifiable {
         case .hassel: return "XPan Chrome"
         case .afp: return "AFP 强红"
         case .fuji: return "经典负片"
+        case .ricoh: return "GR 正片"
+        case .pana: return "V-Log转709"
         }
     }
     /// LUT 之后的模式色彩微调 + 暗角（颗粒由独立开关/强度控制，见 ModeSettings）
@@ -117,6 +127,14 @@ enum XCamMode: String, CaseIterable, Identifiable {
             return FilmPreset(id: "xcam_fuji", name: "富士 · 经典负片", saturation: 1.04,
                               contrast: 1.09, brightness: -0.01, temperature: 6300, tint: -7,
                               vibrance: 0.10, fade: 0.02, vignette: 0.14)
+        case .ricoh:
+            return FilmPreset(id: "xcam_ricoh", name: "理光 · GR正片", saturation: 1.28,
+                              contrast: 1.18, brightness: -0.02, temperature: 6150, tint: -6,
+                              vibrance: 0.30, vignette: 0.22)
+        case .pana:
+            return FilmPreset(id: "xcam_pana", name: "松下 · V-Log转709", saturation: 1.06,
+                              contrast: 1.08, temperature: 6450, tint: 0,
+                              vibrance: 0.10, vignette: 0.06)
         }
     }
     var builtinLUT: CubeLUT? { Self.builtinLUTs[rawValue] }
@@ -221,6 +239,10 @@ enum XCamMode: String, CaseIterable, Identifiable {
                 FilmPreset(id: "xcam_f_bleach", name: "ETERNA 漂白", saturation: 0.58, contrast: 1.16,
                            brightness: 0.01, temperature: 6150, tint: -6, fade: 0.05, grain: 0.05, vignette: 0.18),
             ]
+        case .ricoh:
+            return FilmPreset.all.filter { $0.id.hasPrefix("ricoh_") }
+        case .pana:
+            return FilmPreset.all.filter { $0.id.hasPrefix("pana_") }
         }
     }
 
@@ -251,6 +273,16 @@ enum XCamMode: String, CaseIterable, Identifiable {
             return ModeSettings(lutChoice: "none", presetId: "xcam_f_classicneg", lutIntensity: 1.0,
                                 aspectKey: AspectMode.portrait34.storageKey, frameKey: FrameStyle.fuji.storageKey,
                                 frameOn: true, evBias: 0, grainOn: true, grainAmount: 0.045,
+                                shootModeKey: "normal")
+        case .ricoh:
+            return ModeSettings(lutChoice: "none", presetId: "ricoh_gr_positive", lutIntensity: 1.0,
+                                aspectKey: AspectMode.portrait34.storageKey, frameKey: FrameStyle.classic.storageKey,
+                                frameOn: true, evBias: -0.3, grainOn: true, grainAmount: 0.03,
+                                shootModeKey: "fast")
+        case .pana:
+            return ModeSettings(lutChoice: "none", presetId: "pana_vlog709", lutIntensity: 1.0,
+                                aspectKey: AspectMode.portrait34.storageKey, frameKey: FrameStyle.params.storageKey,
+                                frameOn: true, evBias: 0, grainOn: false, grainAmount: 0.01,
                                 shootModeKey: "normal")
         }
     }
@@ -1398,23 +1430,69 @@ enum SpectralDarkroom {
         FilmStock(id: "trix400", name: "Tri-X 400", kind: "黑白卷", gamma: 0.85, toe: 0.14, shoulder: 0.18,
                   dyePeak: (560, 560, 560), dyeWidth: (150, 150, 150), grain: 0.075, halation: 0.30,
                   shadowCast: (0, 0, 0), mono: true, reversal: false, defaultPaper: "bw_paper"),
+        FilmStock(id: "portra160", name: "Portra 160", kind: "彩色负片", gamma: 0.58, toe: 0.20, shoulder: 0.24,
+                  dyePeak: (652, 546, 446), dyeWidth: (64, 50, 42), grain: 0.022, halation: 0.20,
+                  shadowCast: (0.008, 0.004, -0.004), mono: false, reversal: false, defaultPaper: "kodak_paper"),
+        FilmStock(id: "gold200", name: "Gold 200", kind: "彩色负片", gamma: 0.68, toe: 0.15, shoulder: 0.18,
+                  dyePeak: (658, 542, 442), dyeWidth: (56, 44, 36), grain: 0.045, halation: 0.28,
+                  shadowCast: (0.012, 0.006, -0.010), mono: false, reversal: false, defaultPaper: "kodak_paper"),
+        FilmStock(id: "ultramax400", name: "UltraMax 400", kind: "彩色负片", gamma: 0.70, toe: 0.14, shoulder: 0.17,
+                  dyePeak: (656, 543, 443), dyeWidth: (54, 43, 35), grain: 0.05, halation: 0.30,
+                  shadowCast: (0.006, 0.002, -0.006), mono: false, reversal: false, defaultPaper: "kodak_paper"),
+        FilmStock(id: "cinestill800t", name: "CineStill 800T", kind: "电影卷", gamma: 0.57, toe: 0.22, shoulder: 0.26,
+                  dyePeak: (650, 550, 450), dyeWidth: (68, 54, 46), grain: 0.065, halation: 0.85,
+                  shadowCast: (-0.008, 0.0, 0.020), mono: false, reversal: false, defaultPaper: "cine_print"),
+        FilmStock(id: "vision250d", name: "Vision3 250D", kind: "电影卷", gamma: 0.56, toe: 0.23, shoulder: 0.27,
+                  dyePeak: (652, 548, 448), dyeWidth: (64, 50, 42), grain: 0.04, halation: 0.40,
+                  shadowCast: (-0.004, 0.002, 0.008), mono: false, reversal: false, defaultPaper: "cine_print"),
+        FilmStock(id: "kodachrome64", name: "Kodachrome 64", kind: "反转片", gamma: 1.45, toe: 0.09, shoulder: 0.11,
+                  dyePeak: (648, 538, 438), dyeWidth: (50, 42, 34), grain: 0.016, halation: 0.10,
+                  shadowCast: (0.006, 0.0, -0.006), mono: false, reversal: true, defaultPaper: "fuji_paper"),
+        FilmStock(id: "ektachrome100", name: "Ektachrome 100", kind: "反转片", gamma: 1.38, toe: 0.10, shoulder: 0.12,
+                  dyePeak: (652, 542, 442), dyeWidth: (52, 44, 36), grain: 0.014, halation: 0.12,
+                  shadowCast: (-0.006, 0.0, 0.008), mono: false, reversal: true, defaultPaper: "fuji_paper"),
+        FilmStock(id: "provia100f", name: "Provia 100F", kind: "反转片", gamma: 1.32, toe: 0.10, shoulder: 0.13,
+                  dyePeak: (646, 540, 446), dyeWidth: (54, 45, 38), grain: 0.015, halation: 0.12,
+                  shadowCast: (-0.004, 0.002, 0.006), mono: false, reversal: true, defaultPaper: "fuji_paper"),
+        FilmStock(id: "pro400h", name: "Pro 400H", kind: "彩色负片", gamma: 0.56, toe: 0.22, shoulder: 0.26,
+                  dyePeak: (644, 542, 452), dyeWidth: (60, 48, 44), grain: 0.03, halation: 0.22,
+                  shadowCast: (-0.006, 0.004, 0.002), mono: false, reversal: false, defaultPaper: "fuji_paper"),
+        FilmStock(id: "hp5", name: "HP5 Plus 400", kind: "黑白卷", gamma: 0.78, toe: 0.16, shoulder: 0.20,
+                  dyePeak: (560, 560, 560), dyeWidth: (150, 150, 150), grain: 0.06, halation: 0.24,
+                  shadowCast: (0, 0, 0), mono: true, reversal: false, defaultPaper: "bw_paper"),
+        FilmStock(id: "acros100", name: "ACROS 100 II", kind: "黑白卷", gamma: 0.82, toe: 0.12, shoulder: 0.16,
+                  dyePeak: (560, 560, 560), dyeWidth: (150, 150, 150), grain: 0.025, halation: 0.16,
+                  shadowCast: (0, 0, 0), mono: true, reversal: false, defaultPaper: "bw_paper"),
+        FilmStock(id: "delta3200", name: "Delta 3200", kind: "黑白卷", gamma: 0.72, toe: 0.18, shoulder: 0.22,
+                  dyePeak: (560, 560, 560), dyeWidth: (150, 150, 150), grain: 0.11, halation: 0.38,
+                  shadowCast: (0, 0, 0), mono: true, reversal: false, defaultPaper: "bw_paper"),
     ]
     static let papers: [PhotoPaper] = [
         PhotoPaper(id: "kodak_paper", name: "柯达相纸", gamma: 1.85, sensPeak: (650, 545, 450), dmax: 2.25),
         PhotoPaper(id: "fuji_paper", name: "富士相纸", gamma: 1.95, sensPeak: (645, 540, 445), dmax: 2.35),
         PhotoPaper(id: "cine_print", name: "电影印片", gamma: 1.65, sensPeak: (655, 550, 455), dmax: 2.55),
         PhotoPaper(id: "bw_paper", name: "黑白相纸", gamma: 1.75, sensPeak: (560, 560, 560), dmax: 2.10),
+        PhotoPaper(id: "pearl_paper", name: "珍珠面相纸", gamma: 1.80, sensPeak: (648, 543, 448), dmax: 2.18),
+        PhotoPaper(id: "matte_paper", name: "哑光美术纸", gamma: 1.55, sensPeak: (646, 544, 450), dmax: 1.95),
     ]
 
     private static func gauss(_ x: Double, _ mu: Double, _ sigma: Double) -> Double {
         let d = (x - mu) / sigma; return exp(-0.5 * d * d)
     }
-    /// 特性曲线：log 曝光 → 密度（趾部/肩部软压缩）
-    private static func characteristic(logE: Double, gamma: Double, toe: Double, shoulder: Double) -> Double {
-        let x = logE
-        let soft = log(1 + exp((x + toe) * 6)) / 6 - log(1 + exp(toe * 6)) / 6
-        let y = gamma * soft
-        return y / (1 + exp(-(y - shoulder * 4))) * (1 + exp(-shoulder * 4)) * 0.5 + y * 0.5
+    private static func sigmoid(_ x: Double) -> Double { 1 / (1 + exp(-x)) }
+    /// 胶片特性曲线：log 曝光 → 染料密度。负片密度随曝光上升（趾/肩由
+    /// sigmoid 两端自然形成）；反转片相反。旧版曲线密度几乎不随曝光变化，
+    /// 成品黑位抬到 0.29、白位压到 0.53，整体灰蒙蒙——v1.4.6 重写。
+    private static func filmDensity(logE: Double, film: FilmStock) -> Double {
+        if film.reversal {
+            return 0.05 + 2.0 * (1 - sigmoid((logE + 0.80) * (2.2 + film.gamma)))
+        }
+        let slope = 0.85 + film.gamma * 0.75
+        return 0.12 + 1.85 * sigmoid((logE + 0.62 + film.toe * 0.4) * slope)
+    }
+    /// 相纸特性曲线：放大机曝光 → 相纸密度（陡峭段压实黑位）。
+    private static func paperDensity(logE: Double, paper: PhotoPaper, contrast: Double) -> Double {
+        paper.dmax * sigmoid((logE + 0.55) * (1.6 + paper.gamma * contrast))
     }
 
     /// 生成 33³ LUT（CIColorCube 数据）。滤色 c/m/y: -50…50，曝光 EV，反差 0.7…1.4
@@ -1437,28 +1515,19 @@ enum SpectralDarkroom {
             wl.map { gauss($0, mu, sg) }
         }
         let filterGain = [pow(10, -cyan / 60), pow(10, -magenta / 60), pow(10, -yellow / 60)] // C/M/Y 滤色片吸收 R/G/B
-        var floats = [Float](); floats.reserveCapacity(size * size * size * 4)
-        for bi in 0..<size { for gi in 0..<size { for ri in 0..<size {
-            let rgb = [Double(ri), Double(gi), Double(bi)].map { $0 / Double(size - 1) }
+        // 单点光谱计算：场景 RGB → 胶片密度 → 逐波长透射 → 相纸反射（sRGB 编码）
+        func spectralPoint(_ rgb: [Double]) -> [Double] {
             let lin = rgb.map { pow($0, 2.2) }
-            // 胶片三层曝光（B/G/R 感光层 ≈ 输入 B/G/R）
-            var density = [0.0, 0.0, 0.0] // C/M/Y
-            let layerE = [lin[0], lin[1], lin[2]]
+            var density = [0.0, 0.0, 0.0]
             for layer in 0..<3 {
-                let e = max(layerE[layer], 1e-5)
-                var d = characteristic(logE: log10(e) + 0.55, gamma: film.gamma,
-                                       toe: film.toe, shoulder: film.shoulder)
-                if film.reversal { d = max(0, 1.9 - d * 1.6) }
-                density[layer] = d
+                density[layer] = filmDensity(logE: log10(max(lin[layer], 1e-5)), film: film)
             }
             if film.mono { let m = density.reduce(0, +) / 3; density = [m, m, m] }
-            // 逐波长：透射 → 放大机滤色 → 相纸曝光积分
             var paperE = [0.0, 0.0, 0.0]; var norm = [0.0, 0.0, 0.0]
             for i in 0..<81 {
                 var absorb = 0.0
                 for layer in 0..<3 { absorb += density[layer] * dyeAbs[layer][i] }
                 let trans = pow(10, -absorb)
-                // 滤色片对该波长的吸收（C 吸红区、M 吸绿区、Y 吸蓝区）
                 let fAbs = filterGain[0] * basis[0][i] + filterGain[1] * basis[1][i] + filterGain[2] * basis[2][i]
                 let fTrans = min(1.6, max(0.15, fAbs / max(0.001, basis[0][i] + basis[1][i] + basis[2][i])))
                 let light = illum[i] * trans * fTrans * pow(2, exposure)
@@ -1467,22 +1536,50 @@ enum SpectralDarkroom {
                     norm[layer] += illum[i] * paperSens[layer][i]
                 }
             }
-            // 相纸密度 → 反射率 → 输出（负片印相纸为正像；反转片直印近似）
             var out = [0.0, 0.0, 0.0]
             for layer in 0..<3 {
                 let e = max(paperE[layer] / max(norm[layer], 1e-6), 1e-5)
-                var d = characteristic(logE: log10(e) + 0.9, gamma: paper.gamma * contrast,
-                                       toe: 0.10, shoulder: 0.14)
-                d = min(paper.dmax, max(0, d))
-                out[layer] = pow(10, -d * 0.62)
+                if film.reversal {
+                    // 反转片直印：透射光谱本身即影像
+                    out[layer] = min(1.0, e * 1.15)
+                } else {
+                    let d = paperDensity(logE: log10(e), paper: paper, contrast: contrast)
+                    out[layer] = pow(10, -d)
+                }
             }
             if film.mono { let m = out.reduce(0, +) / 3; out = [m, m, m] }
-            // 暗部色偏
             let shadowW = pow(1 - min(1, (out[0] + out[1] + out[2]) / 3), 2)
             out[0] += film.shadowCast.0 * shadowW
             out[1] += film.shadowCast.1 * shadowW
             out[2] += film.shadowCast.2 * shadowW
-            for c in out { floats.append(Float(min(1, max(0, pow(c, 1 / 2.2))))) }
+            return out.map { min(1, max(0, pow(max($0, 0), 1 / 2.2))) }
+        }
+        // 黑/白角点校准：半归一化拉开动态范围（黑位压实、白位提亮），
+        // 白平衡按白角点通道比校正，避免中间调偏绿。
+        let blackPt = spectralPoint([0, 0, 0])
+        let whitePt = spectralPoint([1, 1, 1])
+        let whiteAvg = whitePt.reduce(0, +) / 3
+        var floats = [Float](); floats.reserveCapacity(size * size * size * 4)
+        for bi in 0..<size { for gi in 0..<size { for ri in 0..<size {
+            let rgb = [Double(ri), Double(gi), Double(bi)].map { $0 / Double(size - 1) }
+            let raw = spectralPoint(rgb)
+            var out = [0.0, 0.0, 0.0]
+            for layer in 0..<3 {
+                let denom = (whitePt[layer] - blackPt[layer]) == 0 ? 1 : (whitePt[layer] - blackPt[layer])
+                var t = min(1, max(0, (raw[layer] - blackPt[layer]) / denom))
+                t = t * t * (3 - 2 * t) * 0.35 + t * 0.65   // 温和 S 曲线
+                var v = raw[layer] * 0.35 + (0.015 + 0.97 * t) * 0.65
+                if whitePt[layer] > 0.01 {
+                    v *= pow(whiteAvg / whitePt[layer], 0.7)
+                }
+                out[layer] = v
+            }
+            let mean = out.reduce(0, +) / 3
+            for layer in 0..<3 {
+                out[layer] = min(1, max(0, mean + (out[layer] - mean) * 1.06))
+            }
+            if film.mono { let m = out.reduce(0, +) / 3; out = [m, m, m] }
+            for c in out { floats.append(Float(c)) }
             floats.append(1)
         } } }
         return floats.withUnsafeBufferPointer { Data(buffer: $0) }
@@ -1614,7 +1711,7 @@ enum SpectralDarkroom {
     }
 }
 
-// MARK: - 暗房界面（导入冲洗 / 放大机 / 片边 / 观片台基础版）
+// MARK: - 暗房界面（红灯暗房 UI / 显影动画 / 观片台）
 
 struct DarkroomView: View {
     @Environment(\.dismiss) private var dismiss
@@ -1631,103 +1728,501 @@ struct DarkroomView: View {
     @State private var contrast = 1.0
     @State private var edgeFormat = "135"
     @State private var preview: UIImage? = nil
-    @State private var status = "导入一张照片开始冲洗（原图不动，另存成片）"
+    @State private var status = "把底片放进药水盘，开始冲洗"
     @State private var lightTable: [UIImage] = []
     @State private var tableRotation = 0.0
     @State private var showTable = false
     @State private var shareItem: UIImage? = nil
+    /// 显影动画进度 0…1（影像在药水中渐显）
+    @State private var developProgress = 1.0
+    @State private var developing = false
+    @State private var safelightPulse = false
 
     private var film: FilmStock { SpectralDarkroom.films.first { $0.id == filmId } ?? SpectralDarkroom.films[0] }
     private var paper: PhotoPaper { SpectralDarkroom.papers.first { $0.id == paperId } ?? SpectralDarkroom.papers[0] }
 
+    // 暗房配色：近黑底、红灯、药水琥珀、相纸白
+    private let ink = Color(red: 0.035, green: 0.028, blue: 0.030)
+    private let safelight = Color(red: 0.85, green: 0.16, blue: 0.10)
+    private let amber = Color(red: 0.96, green: 0.62, blue: 0.18)
+    private let paperWhite = Color(red: 0.96, green: 0.93, blue: 0.86)
+    private let dimText = Color(red: 0.62, green: 0.56, blue: 0.52)
+
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(status).font(.system(size: 12.5)).foregroundColor(.secondary)
-                    if let preview {
-                        Image(uiImage: preview).resizable().scaledToFit()
-                            .cornerRadius(10)
-                    } else {
-                        RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.15))
-                            .frame(height: 240)
-                            .overlay(Text("81 波段光谱冲洗 · 本机离线").foregroundColor(.secondary))
+        ZStack {
+            ink.ignoresSafeArea()
+            // 红灯氛围：顶部红光晕 + 呼吸微光
+            RadialGradient(colors: [safelight.opacity(safelightPulse ? 0.34 : 0.24), .clear],
+                           center: .top, startRadius: 10, endRadius: 520)
+                .ignoresSafeArea()
+                .animation(.easeInOut(duration: 2.6).repeatForever(autoreverses: true), value: safelightPulse)
+            VStack(spacing: 0) {
+                header
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        trayView
+                        actionRow
+                        filmShelf
+                        paperShelf
+                        enlargerPanel
+                        edgePanel
+                        lightTableEntry
+                        Text("81 波长（380–780nm）染料吸收 × 相纸感光逐波长积分 · 本机离线 · 原图不动另存成片。模型思路参考开源 spektrafilm（GPL-3.0）独立重写，非厂商实测光谱；RAW/ProRAW 走系统解码后冲洗。")
+                            .font(.system(size: 10.5)).foregroundColor(dimText.opacity(0.8))
+                            .lineSpacing(3)
                     }
-                    HStack(spacing: 10) {
-                        PhotosPicker(selection: $pickerItem, matching: .images) {
-                            Label(source == nil ? "导入照片" : "换一张", systemImage: "photo.on.rectangle")
-                        }.buttonStyle(.borderedProminent)
-                        if edgeFormat == "半格" {
-                            Button { pickerSecond = true } label: {
-                                Label(secondSource == nil ? "半格第二张" : "换第二张", systemImage: "rectangle.split.2x1")
-                            }.buttonStyle(.bordered)
-                        }
-                        Button { save() } label: { Label("冲洗另存", systemImage: "square.and.arrow.down") }
-                            .buttonStyle(.bordered).disabled(preview == nil)
-                    }
-                    group("胶片") {
-                        chipRow(SpectralDarkroom.films.map { ($0.id, "\($0.name)·\($0.kind)") }, selected: filmId) {
-                            filmId = $0; paperId = film.defaultPaper; render()
-                        }
-                    }
-                    group("相纸（配套）") {
-                        chipRow(SpectralDarkroom.papers.map { ($0.id, $0.name) }, selected: paperId) {
-                            paperId = $0; render()
-                        }
-                    }
-                    group("放大机") {
-                        slider("青 C", $cyan, -50...50)
-                        slider("品红 M", $magenta, -50...50)
-                        slider("黄 Y", $yellow, -50...50)
-                        slider("曝光 EV", $exposure, -2...2)
-                        slider("反差", $contrast, 0.7...1.4)
-                    }
-                    group("片边画幅") {
-                        chipRow(["无", "135", "半格", "120", "Super8", "70mm"].map { ($0, $0) },
-                                selected: edgeFormat) { edgeFormat = $0; render() }
-                    }
-                    Button { showTable = true } label: {
-                        Label("观片台（\(lightTable.count) 张）", systemImage: "rectangle.grid.3x2")
-                    }.buttonStyle(.bordered)
-                    Text("说明：81 波长（380–780nm）染料吸收×相纸感光逐波长积分近似模型，思路参考开源 spektrafilm（GPL-3.0），独立重写、非厂商实测光谱；RAW/ProRAW 导入走系统解码后冲洗。")
-                        .font(.system(size: 11)).foregroundColor(.secondary)
-                }.padding(16)
+                    .padding(.horizontal, 18).padding(.bottom, 28)
+                }
             }
-            .navigationTitle("胶片冲洗暗房")
-            .toolbar { Button("完成") { dismiss() } }
-            .onChange(of: pickerItem) { item in load(item, second: false) }
-            .photosPicker(isPresented: $pickerSecond, selection: $pickerItem, matching: .images)
-            .sheet(isPresented: $showTable) { lightTableView }
+        }
+        .onAppear { safelightPulse = true }
+        .onChange(of: pickerItem) { item in load(item, second: false) }
+        .photosPicker(isPresented: $pickerSecond, selection: $pickerItem, matching: .images)
+        .sheet(isPresented: $showTable) { lightTableView }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                Circle().fill(safelight.opacity(0.18)).frame(width: 40, height: 40)
+                Circle().fill(safelight).frame(width: 13, height: 13)
+                    .shadow(color: safelight, radius: 9)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text("胶片冲洗暗房")
+                    .font(.system(size: 20, weight: .bold, design: .serif))
+                    .foregroundColor(paperWhite)
+                Text("DARKROOM · 81-BAND SPECTRAL")
+                    .font(.system(size: 8.5, weight: .semibold)).tracking(2.6)
+                    .foregroundColor(amber.opacity(0.85))
+            }
+            Spacer()
+            Button { dismiss() } label: {
+                Text("完成").font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(paperWhite)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .background(Capsule().fill(Color.white.opacity(0.10)))
+                    .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 10)
+    }
+
+    /// 药水盘：相纸浸在显影液里，影像渐显
+    private var trayView: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 18)
+                    .fill(LinearGradient(colors: [Color(red: 0.10, green: 0.07, blue: 0.06),
+                                                  Color(red: 0.05, green: 0.035, blue: 0.035)],
+                                         startPoint: .top, endPoint: .bottom))
+                RoundedRectangle(cornerRadius: 18)
+                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                // 药水液面反光
+                LinearGradient(colors: [amber.opacity(0.10), .clear],
+                               startPoint: .top, endPoint: .center)
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                if let preview {
+                    Image(uiImage: preview).resizable().scaledToFit()
+                        .padding(14)
+                        .opacity(0.12 + 0.88 * developProgress)
+                        .saturation(developProgress)
+                        .contrast(0.55 + 0.45 * developProgress)
+                        .brightness(-0.18 * (1 - developProgress))
+                        .shadow(color: .black.opacity(0.6), radius: 12, y: 6)
+                    if developing {
+                        VStack {
+                            Spacer()
+                            HStack(spacing: 7) {
+                                ForEach(0..<5, id: \.self) { i in
+                                    Circle()
+                                        .fill(amber.opacity(developProgress * 5 > Double(i) ? 0.95 : 0.25))
+                                        .frame(width: 6, height: 6)
+                                }
+                                Text("显影中…")
+                                    .font(.system(size: 11, weight: .semibold)).tracking(2)
+                                    .foregroundColor(amber)
+                            }
+                            .padding(.bottom, 12)
+                        }
+                    }
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "film.stack")
+                            .font(.system(size: 34, weight: .light))
+                            .foregroundColor(amber.opacity(0.75))
+                        Text("药水盘已备好")
+                            .font(.system(size: 15, weight: .semibold, design: .serif))
+                            .foregroundColor(paperWhite.opacity(0.9))
+                        Text("导入一张照片，看它在红灯下慢慢显影")
+                            .font(.system(size: 11.5)).foregroundColor(dimText)
+                    }
+                    .frame(height: 230)
+                }
+            }
+            HStack(spacing: 8) {
+                Circle().fill(developing ? amber : safelight).frame(width: 7, height: 7)
+                    .shadow(color: developing ? amber : safelight, radius: 5)
+                Text(status).font(.system(size: 12)).foregroundColor(dimText)
+                Spacer()
+                Text("\(film.name) × \(paper.name)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundColor(amber.opacity(0.9))
+            }
         }
     }
 
-    private var lightTableView: some View {
-        NavigationStack {
-            VStack {
-                if lightTable.isEmpty {
-                    Text("观片台还是空的，先冲洗保存几张").foregroundColor(.secondary).padding()
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
-                            ForEach(Array(lightTable.enumerated()), id: \.offset) { _, im in
-                                Image(uiImage: im).resizable().scaledToFit()
-                                    .rotationEffect(.degrees(tableRotation))
-                                    .shadow(radius: 4)
-                            }
-                        }.padding()
+    private var actionRow: some View {
+        HStack(spacing: 10) {
+            PhotosPicker(selection: $pickerItem, matching: .images) {
+                HStack(spacing: 7) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                    Text(source == nil ? "导入底片" : "换一张")
+                }
+                .font(.system(size: 13.5, weight: .bold))
+                .foregroundColor(.black.opacity(0.88))
+                .frame(maxWidth: .infinity).padding(.vertical, 13)
+                .background(RoundedRectangle(cornerRadius: 13)
+                    .fill(LinearGradient(colors: [amber, Color(red: 0.92, green: 0.48, blue: 0.12)],
+                                         startPoint: .top, endPoint: .bottom)))
+            }
+            if edgeFormat == "半格" {
+                Button { pickerSecond = true } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "rectangle.split.2x1")
+                        Text(secondSource == nil ? "第二张" : "换第二张")
                     }
-                    HStack {
-                        Text("整台旋转").font(.system(size: 12))
-                        Slider(value: $tableRotation, in: -8...8)
-                        Button("分享整台") { shareItem = renderTable() }
-                    }.padding(.horizontal)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(paperWhite)
+                    .padding(.horizontal, 14).padding(.vertical, 13)
+                    .background(RoundedRectangle(cornerRadius: 13).fill(Color.white.opacity(0.08)))
+                    .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.16), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+            Button { save() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "square.and.arrow.down")
+                    Text("冲洗另存")
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(preview == nil ? dimText : paperWhite)
+                .padding(.horizontal, 14).padding(.vertical, 13)
+                .background(RoundedRectangle(cornerRadius: 13)
+                    .fill(preview == nil ? Color.white.opacity(0.05) : safelight.opacity(0.85)))
+                .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.16), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .disabled(preview == nil || developing)
+        }
+    }
+
+    private func sectionHead(_ title: String, _ en: String) -> some View {
+        HStack(spacing: 10) {
+            Text(title).font(.system(size: 14, weight: .bold, design: .serif))
+                .foregroundColor(paperWhite)
+            Text(en).font(.system(size: 8, weight: .semibold)).tracking(2.2)
+                .foregroundColor(amber.opacity(0.8))
+            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
+        }
+    }
+
+    /// 胶片架：按类分组的胶卷盒
+    private var filmShelf: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHead("胶片", "FILM STOCK")
+            ForEach(["彩色负片", "反转片", "电影卷", "黑白卷"], id: \.self) { kind in
+                let films = SpectralDarkroom.films.filter { $0.kind == kind }
+                if !films.isEmpty {
+                    Text(kind).font(.system(size: 10.5, weight: .semibold)).tracking(1.5)
+                        .foregroundColor(dimText)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 9) {
+                            ForEach(films) { f in
+                                filmBox(f)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
                 }
             }
-            .navigationTitle("观片台")
-            .sheet(item: Binding(get: { shareItem.map { ShareBox(image: $0) } },
-                                 set: { shareItem = $0?.image })) { box in
-                ActivityView(items: [box.image])
+        }
+    }
+
+    private func filmBox(_ f: FilmStock) -> some View {
+        let selected = filmId == f.id
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            filmId = f.id; paperId = f.defaultPaper; render()
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Image(systemName: f.mono ? "circle.lefthalf.filled" : "film")
+                        .font(.system(size: 11))
+                    Text(f.kind).font(.system(size: 9, weight: .semibold)).tracking(1)
+                }
+                .foregroundColor(selected ? .black.opacity(0.65) : amber.opacity(0.9))
+                Text(f.name)
+                    .font(.system(size: 13, weight: .bold, design: .serif))
+                    .foregroundColor(selected ? .black.opacity(0.9) : paperWhite)
+                    .lineLimit(1)
+                // 齿孔饰纹
+                HStack(spacing: 3) {
+                    ForEach(0..<7, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(selected ? Color.black.opacity(0.35) : Color.white.opacity(0.28))
+                            .frame(width: 7, height: 5)
+                    }
+                }
             }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .frame(width: 132, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12)
+                .fill(selected
+                      ? LinearGradient(colors: [amber, Color(red: 0.93, green: 0.52, blue: 0.14)],
+                                       startPoint: .top, endPoint: .bottom)
+                      : LinearGradient(colors: [Color.white.opacity(0.09), Color.white.opacity(0.04)],
+                                       startPoint: .top, endPoint: .bottom)))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .stroke(selected ? amber : Color.white.opacity(0.14), lineWidth: 1))
+            .shadow(color: selected ? amber.opacity(0.35) : .clear, radius: 8, y: 3)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var paperShelf: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHead("相纸", "PAPER · 配套自动选中")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(SpectralDarkroom.papers) { p in
+                        let selected = paperId == p.id
+                        Button {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            paperId = p.id; render()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "doc.richtext").font(.system(size: 11))
+                                Text(p.name).font(.system(size: 12.5, weight: selected ? .bold : .regular))
+                                if film.defaultPaper == p.id {
+                                    Text("配套").font(.system(size: 9, weight: .bold))
+                                        .padding(.horizontal, 5).padding(.vertical, 2)
+                                        .background(Capsule().fill(selected ? Color.black.opacity(0.25) : safelight.opacity(0.8)))
+                                        .foregroundColor(selected ? .black.opacity(0.8) : .white)
+                                }
+                            }
+                            .foregroundColor(selected ? .black.opacity(0.9) : paperWhite.opacity(0.9))
+                            .padding(.horizontal, 13).padding(.vertical, 9)
+                            .background(Capsule().fill(selected ? paperWhite : Color.white.opacity(0.07)))
+                            .overlay(Capsule().stroke(selected ? paperWhite : Color.white.opacity(0.16), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    /// 放大机面板：滤色拨盘式滑杆
+    private var enlargerPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHead("放大机", "ENLARGER · 每次从底片重算")
+            VStack(spacing: 13) {
+                dialSlider("青 C", $cyan, -50...50, Color(red: 0.15, green: 0.75, blue: 0.85))
+                dialSlider("品红 M", $magenta, -50...50, Color(red: 0.92, green: 0.30, blue: 0.65))
+                dialSlider("黄 Y", $yellow, -50...50, Color(red: 0.98, green: 0.80, blue: 0.15))
+                dialSlider("曝光 EV", $exposure, -2...2, amber)
+                dialSlider("反差", $contrast, 0.7...1.4, paperWhite)
+            }
+            .padding(15)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.045)))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.10), lineWidth: 1))
+        }
+    }
+
+    private func dialSlider(_ label: String, _ value: Binding<Double>,
+                            _ range: ClosedRange<Double>, _ tint: Color) -> some View {
+        HStack(spacing: 12) {
+            Text(label).font(.system(size: 12, weight: .semibold))
+                .foregroundColor(paperWhite.opacity(0.92))
+                .frame(width: 58, alignment: .leading)
+            Slider(value: value, in: range) { editing in if !editing { render() } }
+                .tint(tint)
+            Text(String(format: "%.1f", value.wrappedValue))
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .foregroundColor(amber)
+                .frame(width: 40, alignment: .trailing)
+        }
+    }
+
+    private var edgePanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHead("片边画幅", "FILM EDGE")
+            HStack(spacing: 8) {
+                ForEach(["无", "135", "半格", "120", "Super8", "70mm"], id: \.self) { fmt in
+                    let selected = edgeFormat == fmt
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        edgeFormat = fmt; render()
+                    } label: {
+                        Text(fmt).font(.system(size: 12, weight: selected ? .bold : .regular,
+                                               design: .monospaced))
+                            .foregroundColor(selected ? .black.opacity(0.9) : paperWhite.opacity(0.88))
+                            .frame(maxWidth: .infinity).padding(.vertical, 9)
+                            .background(RoundedRectangle(cornerRadius: 9)
+                                .fill(selected ? amber : Color.white.opacity(0.06)))
+                            .overlay(RoundedRectangle(cornerRadius: 9)
+                                .stroke(selected ? amber : Color.white.opacity(0.14), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var lightTableEntry: some View {
+        Button { showTable = true } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(LinearGradient(colors: [Color(red: 0.98, green: 0.95, blue: 0.88),
+                                                      Color(red: 0.88, green: 0.84, blue: 0.74)],
+                                             startPoint: .top, endPoint: .bottom))
+                        .frame(width: 46, height: 34)
+                    Image(systemName: "rectangle.grid.3x2.fill")
+                        .font(.system(size: 15)).foregroundColor(.black.opacity(0.55))
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("观片台").font(.system(size: 14.5, weight: .bold, design: .serif))
+                        .foregroundColor(paperWhite)
+                    Text(lightTable.isEmpty ? "冲洗保存的成片铺在这里挑片" : "\(lightTable.count) 张成片 · 可旋转 / 删除 / 整台分享")
+                        .font(.system(size: 11)).foregroundColor(dimText)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold))
+                    .foregroundColor(dimText)
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.045)))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.10), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 观片台（灯箱 UI + 删除）
+
+    private var lightTableView: some View {
+        ZStack {
+            ink.ignoresSafeArea()
+            RadialGradient(colors: [Color(red: 0.98, green: 0.94, blue: 0.84).opacity(0.16), .clear],
+                           center: .center, startRadius: 20, endRadius: 560)
+                .ignoresSafeArea()
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    Image(systemName: "light.max").foregroundColor(amber)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("观片台").font(.system(size: 19, weight: .bold, design: .serif))
+                            .foregroundColor(paperWhite)
+                        Text("LIGHT TABLE · \(lightTable.count) 张")
+                            .font(.system(size: 8.5, weight: .semibold)).tracking(2.4)
+                            .foregroundColor(amber.opacity(0.85))
+                    }
+                    Spacer()
+                    Button { showTable = false } label: {
+                        Text("完成").font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(paperWhite)
+                            .padding(.horizontal, 16).padding(.vertical, 8)
+                            .background(Capsule().fill(Color.white.opacity(0.10)))
+                            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
+
+                if lightTable.isEmpty {
+                    Spacer()
+                    VStack(spacing: 10) {
+                        Image(systemName: "photo.stack")
+                            .font(.system(size: 36, weight: .light))
+                            .foregroundColor(amber.opacity(0.7))
+                        Text("灯箱还空着").font(.system(size: 15, weight: .semibold, design: .serif))
+                            .foregroundColor(paperWhite.opacity(0.9))
+                        Text("先冲洗保存几张，再回来挑片")
+                            .font(.system(size: 11.5)).foregroundColor(dimText)
+                    }
+                    Spacer()
+                } else {
+                    // 灯箱面
+                    ScrollView(showsIndicators: false) {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                            GridItem(.flexible(), spacing: 12)], spacing: 14) {
+                            ForEach(Array(lightTable.enumerated()), id: \.offset) { idx, im in
+                                ZStack(alignment: .topTrailing) {
+                                    Image(uiImage: im).resizable().scaledToFit()
+                                        .background(Color.black)
+                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                        .overlay(RoundedRectangle(cornerRadius: 4)
+                                            .stroke(Color.white.opacity(0.35), lineWidth: 0.8))
+                                        .shadow(color: .black.opacity(0.55), radius: 7, y: 4)
+                                        .rotationEffect(.degrees(tableRotation + Double((idx % 3) - 1) * 0.8))
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.25)) {
+                                            if idx < lightTable.count { lightTable.remove(at: idx) }
+                                        }
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 10, weight: .heavy))
+                                            .foregroundColor(.white)
+                                            .frame(width: 24, height: 24)
+                                            .background(Circle().fill(safelight.opacity(0.92)))
+                                            .overlay(Circle().stroke(Color.white.opacity(0.5), lineWidth: 0.8))
+                                            .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .offset(x: 7, y: -7)
+                                }
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        if idx < lightTable.count { lightTable.remove(at: idx) }
+                                    } label: { Label("从观片台删除", systemImage: "trash") }
+                                }
+                            }
+                        }
+                        .padding(18)
+                    }
+                    .background(RoundedRectangle(cornerRadius: 18)
+                        .fill(LinearGradient(colors: [Color(red: 0.97, green: 0.94, blue: 0.87),
+                                                      Color(red: 0.86, green: 0.82, blue: 0.72)],
+                                             startPoint: .top, endPoint: .bottom)))
+                    .padding(.horizontal, 14)
+
+                    HStack(spacing: 12) {
+                        Text("整台旋转").font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(paperWhite.opacity(0.9))
+                        Slider(value: $tableRotation, in: -8...8).tint(amber)
+                        Button { shareItem = renderTable() } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "square.and.arrow.up")
+                                Text("分享整台")
+                            }
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(.black.opacity(0.88))
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .background(Capsule().fill(amber))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 18).padding(.vertical, 14)
+                }
+            }
+        }
+        .sheet(item: Binding(get: { shareItem.map { ShareBox(image: $0) } },
+                             set: { shareItem = $0?.image })) { box in
+            ActivityView(items: [box.image])
         }
     }
 
@@ -1739,7 +2234,7 @@ struct DarkroomView: View {
         let size = CGSize(width: cellW * CGFloat(cols), height: cellH * CGFloat(rows))
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
         return UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
-            ctx.cgContext.setFillColor(UIColor(white: 0.96, alpha: 1).cgColor)
+            ctx.cgContext.setFillColor(UIColor(red: 0.96, green: 0.93, blue: 0.86, alpha: 1).cgColor)
             ctx.cgContext.fill(CGRect(origin: .zero, size: size))
             for (i, im) in lightTable.enumerated() {
                 let x = CGFloat(i % cols) * cellW, y = CGFloat(i / cols) * cellH
@@ -1752,34 +2247,6 @@ struct DarkroomView: View {
         }
     }
 
-    private func group(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.system(size: 13, weight: .bold))
-            content()
-        }
-    }
-    private func chipRow(_ items: [(String, String)], selected: String,
-                         onTap: @escaping (String) -> Void) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(items, id: \.0) { id, label in
-                    Button(label) { onTap(id) }
-                        .font(.system(size: 12.5, weight: selected == id ? .bold : .regular))
-                        .padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(Capsule().fill(selected == id ? Color.accentColor.opacity(0.85) : Color.gray.opacity(0.18)))
-                        .foregroundColor(selected == id ? .white : .primary)
-                }
-            }
-        }
-    }
-    private func slider(_ label: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
-        HStack {
-            Text(label).font(.system(size: 12)).frame(width: 64, alignment: .leading)
-            Slider(value: value, in: range) { editing in if !editing { render() } }
-            Text(String(format: "%.1f", value.wrappedValue)).font(.system(size: 11).monospacedDigit())
-                .frame(width: 38)
-        }
-    }
     private func load(_ item: PhotosPickerItem?, second: Bool) {
         guard let item else { return }
         Task {
@@ -1793,9 +2260,12 @@ struct DarkroomView: View {
             }
         }
     }
+
     private func render() {
         guard let source else { return }
-        status = "81 波段光谱计算中…"
+        developing = true
+        developProgress = 0
+        status = "影像在药水中显影…"
         let f = film, p = paper, c = cyan, m = magenta, y = yellow
         let e = exposure, ct = contrast, edge = edgeFormat, second = secondSource
         DispatchQueue.global(qos: .userInitiated).async {
@@ -1812,10 +2282,22 @@ struct DarkroomView: View {
             }
             DispatchQueue.main.async {
                 preview = out
-                status = out == nil ? "冲洗失败" : "\(f.name) × \(p.name) · 每次从底片重新计算"
+                if out == nil {
+                    developing = false
+                    developProgress = 1
+                    status = "冲洗失败，换一张试试"
+                } else {
+                    // 显影渐显：约 1.6 秒从药水里浮现
+                    withAnimation(.easeOut(duration: 1.6)) { developProgress = 1 }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.65) {
+                        developing = false
+                        status = "冲洗完成 · 每次调整都从底片重新计算"
+                    }
+                }
             }
         }
     }
+
     private func downscale(_ im: UIImage, maxSide: CGFloat) -> UIImage {
         let s = maxSide / max(im.size.width, im.size.height)
         if s >= 1 { return im }
@@ -1824,6 +2306,7 @@ struct DarkroomView: View {
         return UIGraphicsImageRenderer(size: sz, format: fmt).image { _ in
             im.draw(in: CGRect(origin: .zero, size: sz)) }
     }
+
     private func save() {
         guard let preview else { return }
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { st in
@@ -1834,7 +2317,7 @@ struct DarkroomView: View {
                 PHAssetChangeRequest.creationRequestForAsset(from: preview)
             } completionHandler: { ok, _ in
                 DispatchQueue.main.async {
-                    status = ok ? "已冲洗另存到相册（原图未动）" : "保存失败"
+                    status = ok ? "已冲洗另存到相册（原图未动），也铺上了观片台" : "保存失败"
                     if ok { lightTable.append(preview) }
                 }
             }
@@ -1858,3 +2341,5 @@ private struct ActivityView: UIViewControllerRepresentable {
 // zcam v1.4.5 retrigger3
 
 // zcam v1.4.5 retrigger4 2026-12-21
+
+// zcam v1.4.5 retrigger5

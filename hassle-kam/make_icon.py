@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# X相机图标生成（纯 Python 绘制，无第三方素材）
-# 产出：主图标 icon-1024.png（四色 X）+ 备选 AppIcon-Moss/Orange/Noel (@2x 120, @3x 180，60pt 标准尺寸；此前 180/270 尺寸不符导致切换闪退)
-# 文件名沿用 HassleKam 工程的备选图标槽位，内容换成哈苏苔绿/柯达黄/法新社蓝。
+# zcam 图标生成（纯标准库自绘，无第三方素材、无字母 X）
+# 各品牌相机元素：机身剪影 + 顶盖拨盘 + 镜头光圈叶片 + 品牌色点缀。
+# 产出：主图标 icon-1024.png + 备选 AppIcon-* (@2x 120, @3x 180)。
 import zlib, struct, math, os
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -21,131 +21,186 @@ def write_png(path, S, px):
     print('icon written', path, len(png))
 
 
-def render(S, body, top, x_colors, dot):
-    """x_colors: (左上, 右上, 左下, 右下) 四段 X 的颜色；dot: 右上圆点色。"""
+def mix(a, b, t):
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def shade(c, f):
+    return tuple(max(0, min(255, int(v * f))) for v in c)
+
+
+def rrect(x, y, x0, y0, x1, y1, r):
+    """圆角矩形内判定（归一化坐标）。"""
+    cx = min(max(x, x0 + r), x1 - r)
+    cy = min(max(y, y0 + r), y1 - r)
+    return (x - cx) ** 2 + (y - cy) ** 2 <= r * r if (x < x0 + r or x > x1 - r or y < y0 + r or y > y1 - r) else (x0 <= x <= x1 and y0 <= y <= y1)
+
+
+def render(S, spec):
+    bg_top, bg_bot = spec['bg']
+    body, top_plate, accent, ring = spec['body'], spec['top'], spec['accent'], spec['ring']
     px = bytearray(S * S * 3)
-    th = int(S * 0.16)
-    cx, cy = S * 0.5, S * 0.58
-    half = S * 0.30          # X 半宽/半高
-    bar = S * 0.085          # X 笔画半宽（垂直距离）
-    sx, sy, sr = S * 0.84, S * 0.08, S * 0.042
-    for y in range(S):
-        for x in range(S):
-            n = ((x * 73856093) ^ (y * 19349663)) % 11 - 5
-            if y < th:
-                t = y / max(th, 1)
-                r = int(top[0] * (1.12 - 0.42 * t)); g = int(top[1] * (1.12 - 0.42 * t)); b = int(top[2] * (1.12 - 0.42 * t))
-                col = (min(255, r), min(255, g), min(255, b))
-            else:
-                col = (max(0, body[0] + n), max(0, body[1] + n), max(0, body[2] + n))
-            # X：两条对角带
-            dx, dy = x - cx, y - cy
-            if abs(dx) <= half and abs(dy) <= half:
-                d1 = abs(dx - dy) / math.sqrt(2)   # 主对角（左上-右下）
-                d2 = abs(dx + dy) / math.sqrt(2)   # 副对角（右上-左下）
-                if d1 < bar or d2 < bar:
-                    if dy < 0:
-                        col = x_colors[0] if dx < 0 else x_colors[1]
-                    else:
-                        col = x_colors[2] if dx < 0 else x_colors[3]
-            # 快门钮（顶盖右上）
-            d = math.hypot(x - sx, y - sy)
-            if d < sr * 1.35:
-                col = (150, 148, 140)
-            if d < sr:
-                col = dot
-            i = (y * S + x) * 3
+    for py in range(S):
+        v = py / S
+        for pxx in range(S):
+            u = pxx / S
+            # 背景：纵向渐变 + 中心微光晕 + 细颗粒
+            col = mix(bg_top, bg_bot, v)
+            glow = max(0.0, 1 - math.hypot(u - 0.5, v - 0.46) * 1.9)
+            col = mix(col, shade(col, 1.35), glow * 0.35)
+            n = ((pxx * 73856093) ^ (py * 19349663)) % 7 - 3
+            col = tuple(max(0, min(255, c + n)) for c in col)
+
+            # 机身剪影
+            bx0, by0, bx1, by1 = 0.13, 0.30, 0.87, 0.76
+            if spec.get('square'):
+                bx0, bx1, by0, by1 = 0.17, 0.83, 0.26, 0.80
+            if rrect(u, v, bx0, by0, bx1, by1, 0.055):
+                # 皮革纹理
+                tex = ((pxx * 31) ^ (py * 57)) % 9 - 4
+                col = tuple(max(0, min(255, c + tex)) for c in body)
+                # 顶盖
+                if v < by0 + 0.115:
+                    col = mix(top_plate, shade(top_plate, 0.72), (v - by0) / 0.115)
+                # 底边高光线
+                if v > by1 - 0.012:
+                    col = shade(body, 1.5)
+                # 品牌色饰条
+                if spec.get('stripe') and by0 + 0.115 < v < by0 + 0.15:
+                    col = accent
+            # 取景器小窗（顶盖左）
+            if rrect(u, v, bx0 + 0.045, by0 + 0.028, bx0 + 0.17, by0 + 0.088, 0.018):
+                col = (18, 22, 30)
+                if u < bx0 + 0.085 and v < by0 + 0.055:
+                    col = (90, 130, 170)
+            # 快门拨盘（顶盖右）：圆钮 + 刻痕
+            dx, dy = u - (bx1 - 0.105), v - (by0 + 0.058)
+            d = math.hypot(dx, dy)
+            if d < 0.052:
+                col = shade(top_plate, 0.55)
+            if d < 0.040:
+                ang = math.atan2(dy, dx)
+                col = shade(top_plate, 1.12 if math.sin(ang * 12) > 0 else 0.82)
+            if d < 0.016:
+                col = accent
+            # 品牌圆点（徕卡红点位 / 通用徽标点）
+            if spec.get('dot'):
+                dd = math.hypot(u - (bx1 - 0.075), v - (by0 + 0.20))
+                if dd < 0.045:
+                    col = accent
+                if dd < 0.045 and v < by0 + 0.185:
+                    col = shade(accent, 1.25)
+            # 法新社取景框四角
+            if spec.get('brackets'):
+                arm, th = 0.11, 0.016
+                for cx, cy, sx, sy in ((0.10, 0.16, 1, 1), (0.90, 0.16, -1, 1),
+                                       (0.10, 0.86, 1, -1), (0.90, 0.86, -1, -1)):
+                    in_h = abs(v - cy) < th / 2 and (u - cx) * sx > -th and (u - cx) * sx < arm
+                    in_v = abs(u - cx) < th / 2 and (v - cy) * sy > -th and (v - cy) * sy < arm
+                    if in_h or in_v:
+                        col = (235, 242, 250)
+            # 镜头：同心环 + 光圈叶片 + 玻璃高光
+            lx = spec.get('lens_x', 0.5)
+            ly = 0.545 if not spec.get('square') else 0.545
+            lr = spec.get('lens_r', 0.185)
+            dx, dy = u - lx, v - ly
+            d = math.hypot(dx, dy)
+            if d < lr:
+                col = (16, 16, 18)
+            if d < lr * 0.94:
+                ang = math.atan2(dy, dx)
+                knurl = 1.18 if math.sin(ang * 36) > 0 else 0.78
+                col = shade(ring, knurl * (0.85 + 0.3 * (1 - d / lr)))
+            if d < lr * 0.78:
+                col = (24, 25, 28)
+            if d < lr * 0.70:
+                col = shade(accent, 0.9)
+            if d < lr * 0.64:
+                # 光圈叶片：六边形孔 + 叶片明暗
+                ang = math.atan2(dy, dx)
+                blade = 0.5 + 0.5 * math.sin(ang * 6 + d / lr * 2.2)
+                col = mix((10, 14, 22), (38, 58, 86), blade * 0.75)
+                # 玻璃镀膜色晕
+                coat = max(0.0, 1 - math.hypot(dx + lr * 0.28, dy + lr * 0.30) / (lr * 0.85))
+                col = mix(col, spec.get('coat', (70, 110, 170)), coat * 0.55)
+            # 六边形光圈孔
+            if d < lr * 0.34:
+                ang = abs((math.atan2(dy, dx) % (math.pi / 3)) - math.pi / 6)
+                if d * math.cos(ang) < lr * 0.30:
+                    col = (5, 6, 9)
+            # 镜面高光点
+            hd = math.hypot(u - (lx - lr * 0.34), v - (ly - lr * 0.38))
+            if hd < lr * 0.13:
+                col = mix(col, (255, 255, 255), 0.85 * (1 - hd / (lr * 0.13)))
+            # 底部刻字线（抽象铭牌）
+            if 0.825 < v < 0.838 and 0.36 < u < 0.64:
+                col = mix(col, accent, 0.75)
+            i = (py * S + pxx) * 3
             px[i:i+3] = bytes(col)
     return px
 
 
-KODAK_Y = (242, 183, 5)
-LEICA_R = (227, 6, 19)
-HASSEL_G = (107, 120, 98)
-AFP_B = (0, 87, 168)
-CREAM = (239, 234, 217)
+def downsample(px, S, T):
+    if S == T:
+        return px
+    out = bytearray(T * T * 3)
+    f = S // T
+    for y in range(T):
+        for x in range(T):
+            r = g = b = 0
+            for yy in range(y * f, (y + 1) * f):
+                base = yy * S * 3
+                for xx in range(x * f, (x + 1) * f):
+                    i = base + xx * 3
+                    r += px[i]; g += px[i + 1]; b += px[i + 2]
+            j = (y * T + x) * 3
+            n = f * f
+            out[j], out[j + 1], out[j + 2] = r // n, g // n, b // n
+    return out
 
-VARIANTS = [
-    # (文件名, 机身, 顶盖, X四色, 圆点)
-    ("primary", (22, 23, 25), (176, 178, 180), (KODAK_Y, LEICA_R, HASSEL_G, AFP_B), LEICA_R),
-    ("AppIcon-Moss", (62, 74, 58), (52, 60, 50), (CREAM, CREAM, CREAM, CREAM), (232, 116, 36)),
-    ("AppIcon-Orange", (26, 24, 20), KODAK_Y, (KODAK_Y, KODAK_Y, LEICA_R, LEICA_R), LEICA_R),
-    ("AppIcon-Noel", (11, 42, 74), (227, 236, 245), (CREAM, CREAM, (140, 190, 230), (140, 190, 230)), AFP_B),
-]
 
-for name, body, top, x_colors, dot in VARIANTS:
-    if name == "primary":
+SPECS = {
+    # zcam 主图标：曜黑机身 + 银顶盖 + 金圈镜头
+    'primary': dict(bg=((38, 40, 46), (10, 11, 14)), body=(26, 27, 31),
+                    top=(196, 198, 202), accent=(242, 140, 40), ring=(150, 152, 158),
+                    coat=(80, 120, 190)),
+    # 哈苏：苔绿方机身 + 橙快门
+    'AppIcon-Moss': dict(bg=((52, 64, 48), (24, 32, 22)), body=(40, 48, 38),
+                         top=(120, 128, 112), accent=(232, 116, 36), ring=(170, 172, 164),
+                         square=True, coat=(90, 140, 120)),
+    # 柯达：黄底黑机身红饰条
+    'AppIcon-Orange': dict(bg=((250, 196, 20), (232, 150, 8)), body=(24, 22, 20),
+                           top=(242, 183, 5), accent=(227, 24, 55), ring=(210, 180, 90),
+                           stripe=True, coat=(120, 90, 160)),
+    # 法新社：午夜蓝 + 取景框四角
+    'AppIcon-Noel': dict(bg=((16, 48, 96), (6, 20, 44)), body=(18, 30, 52),
+                         top=(210, 222, 236), accent=(227, 6, 19), ring=(150, 180, 215),
+                         brackets=True, coat=(80, 150, 220)),
+    # 理光：哑光黑小机身 + 绿环，镜头偏左
+    'AppIcon-Noir': dict(bg=((30, 31, 34), (8, 9, 11)), body=(18, 19, 21),
+                         top=(52, 54, 58), accent=(64, 170, 110), ring=(90, 92, 96),
+                         lens_x=0.46, lens_r=0.165, coat=(60, 150, 120)),
+    # 富士：银顶黑身 + 红拨盘
+    'AppIcon-Ivory': dict(bg=((238, 234, 222), (205, 198, 182)), body=(28, 28, 30),
+                          top=(214, 216, 220), accent=(230, 0, 18), ring=(170, 172, 176),
+                          coat=(90, 120, 180)),
+    # 徕卡：黑机身银顶 + 红点
+    'AppIcon-Rouge': dict(bg=((44, 44, 48), (14, 14, 16)), body=(20, 20, 22),
+                          top=(205, 207, 210), accent=(227, 6, 19), ring=(160, 162, 166),
+                          dot=True, coat=(100, 110, 170)),
+    # 松下：石墨青 + 青环
+    'AppIcon-Pana': dict(bg=((20, 52, 58), (8, 24, 30)), body=(22, 34, 38),
+                         top=(96, 140, 148), accent=(40, 200, 210), ring=(120, 170, 178),
+                         coat=(50, 180, 200)),
+}
+
+for name, spec in SPECS.items():
+    if name == 'primary':
         write_png(os.path.join(BASE, 'HassleKam/Assets.xcassets/AppIcon.appiconset/icon-1024.png'),
-                  1024, render(1024, body, top, x_colors, dot))
+                  1024, render(1024, spec))
     else:
+        big = render(720, spec)
         for scale, size in ((2, 120), (3, 180)):
             write_png(os.path.join(BASE, f'HassleKam/Icons/{name}@{scale}x.png'),
-                      size, render(size, body, top, x_colors, dot))
+                      size, downsample(big, 720, size))
 print('all icons done')
-
-# ---- v1.4.5 极简备选图标（世界级审美：留白/抽象相机元素，2x 超采样抗锯齿）----
-def _seg_dist(px, py, x1, y1, x2, y2):
-    dx, dy = x2 - x1, y2 - y1
-    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)))
-    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
-
-def render_minimal(S, kind):
-    SS = 2; N = S * SS
-    def col_at(x, y):
-        u, v = x / N, y / N
-        dx, dy = u - 0.5, v - 0.5
-        r = math.hypot(dx, dy)
-        if kind == 'Noir':
-            bg = (12, 12, 14)
-            if abs(r - 0.117) < 0.011: return (240, 238, 232)
-            if _seg_dist(u, v, 0.293, 0.293, 0.707, 0.707) < 0.013 or _seg_dist(u, v, 0.707, 0.293, 0.293, 0.707) < 0.013:
-                return (201, 162, 39)
-            return bg
-        if kind == 'Ivory':
-            if r < 0.041: return (200, 30, 35)
-            for rr, w in [(0.293, 0.015), (0.21, 0.009), (0.127, 0.007)]:
-                if abs(r - rr) < w: return (22, 22, 24)
-            return (242, 238, 228)
-        if kind == 'Moss':
-            if abs(r - 0.303) < 0.013: return CREAM
-            for i in range(6):
-                a = math.radians(i * 60 + 18)
-                x1, y1 = 0.5 + 0.146 * math.cos(a), 0.5 + 0.146 * math.sin(a)
-                a2 = a + math.radians(115)
-                x2, y2 = 0.5 + 0.293 * math.cos(a2), 0.5 + 0.293 * math.sin(a2)
-                if _seg_dist(u, v, x1, y1, x2, y2) < 0.011: return CREAM
-            return (52, 66, 48)
-        if kind == 'Orange':
-            if r < 0.053: return (200, 30, 35)
-            if _seg_dist(u, v, 0.313, 0.313, 0.687, 0.687) < 0.043 or _seg_dist(u, v, 0.687, 0.313, 0.313, 0.687) < 0.043:
-                return (20, 18, 12)
-            return KODAK_Y
-        if kind == 'Noel':
-            if r < 0.045: return KODAK_Y
-            m, L, w = 0.244, 0.186, 0.017
-            for cx, cy, sx, sy in [(m, m, 1, 1), (1 - m, m, -1, 1), (m, 1 - m, 1, -1), (1 - m, 1 - m, -1, -1)]:
-                if _seg_dist(u, v, cx, cy, cx + sx * L, cy) < w or _seg_dist(u, v, cx, cy, cx, cy + sy * L) < w:
-                    return (245, 246, 248)
-            return (10, 34, 66)
-        # Rouge
-        if r < 0.057: return (18, 18, 20)
-        if abs(r - 0.186) < 0.010: return (255, 255, 255)
-        if r < 0.303: return (205, 25, 32)
-        return (248, 248, 246)
-    px = bytearray(S * S * 3)
-    for y in range(S):
-        for x in range(S):
-            acc = [0, 0, 0]
-            for oy in range(SS):
-                for ox in range(SS):
-                    c = col_at(x * SS + ox, y * SS + oy)
-                    acc[0] += c[0]; acc[1] += c[1]; acc[2] += c[2]
-            i = (y * S + x) * 3
-            px[i:i+3] = bytes(a // (SS * SS) for a in acc)
-    return px
-
-for kind in ['Noir', 'Ivory', 'Moss', 'Orange', 'Noel', 'Rouge']:
-    for scale, size in ((2, 120), (3, 180)):
-        write_png(os.path.join(BASE, f'HassleKam/Icons/AppIcon-{kind}@{scale}x.png'),
-                  size, render_minimal(size, kind))
-print('minimal icons done')
