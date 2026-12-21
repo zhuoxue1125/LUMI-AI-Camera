@@ -15,6 +15,7 @@ struct HKPreviewConfig {
     var ratio: CGFloat = 65.0 / 24.0
     var peaking = false
     var zebra = false
+    var isFront = false
 }
 
 @MainActor
@@ -62,6 +63,8 @@ final class CameraManager: NSObject, ObservableObject {
     var showPeaking = false { didSet { syncPreviewConfig() } }
     var showZebra = false { didSet { syncPreviewConfig() } }
     var useProRAW = false
+    /// 拍照提示音开关（关 = 系统快门声抑制 + 不播自有 wav，wav 由 UI 层同开关控制）
+    var shutterSoundOn = true
     var useHEIF = false
     var jpegQuality: Double = 0.95
     var manualFocus: Float? // nil = 自动对焦
@@ -136,6 +139,18 @@ final class CameraManager: NSObject, ObservableObject {
     private var currentType: AVCaptureDevice.DeviceType = .builtInWideAngleCamera
     private var position: AVCaptureDevice.Position = .back
     private var configured = false
+    /// 虚拟多摄设备（三摄/双广/双摄）：后摄全部焦段共用一个 input，
+    /// 切焦段只改 videoZoomFactor 不重配 session（治切换卡顿），且系统按
+    /// 变焦/光线/对焦距离自动选 constituent 镜头——3×/5× 近距离自动切主摄
+    /// 对焦（物理长焦 minimumFocusDistance 大，单独用近处根本对不上，
+    /// 这正是原相机 3×/5× 能对焦近处、本 App 此前不能的原因）。
+    private var virtualBack: AVCaptureDevice?
+    /// 虚拟设备中 1×（主摄）对应的 videoZoomFactor（switchOver 首值，通常 2）
+    private var virtualWideZoom: CGFloat = 1
+    private var lastDisplayFocal: CGFloat = 1
+    private var lastBackLabel = "1×"
+    /// input 缓存：前/后 input 对象复用，避免每次切换新建 AVCaptureDeviceInput
+    private var inputCache: [String: AVCaptureDeviceInput] = [:]
 
     private var activeDelegates: [PhotoDelegate] = []
     private var movieDelegate: MovieDelegate?
@@ -160,7 +175,7 @@ final class CameraManager: NSObject, ObservableObject {
     func syncPreviewConfig() {
         let cfg = HKPreviewConfig(preset: preset, lut: lut, intensity: lutIntensity,
                                 postAdjust: postAdjustLUT, ratio: effectiveRatio,
-                                peaking: showPeaking, zebra: showZebra)
+                                peaking: showPeaking, zebra: showZebra, isFront: isFront)
         previewConfigLock.lock(); previewConfig = cfg; previewConfigLock.unlock()
     }
     nonisolated func currentPreviewConfig() -> HKPreviewConfig {
@@ -197,6 +212,26 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    private func discoverVirtualBack() {
+        for type in [AVCaptureDevice.DeviceType.builtInTripleCamera,
+                     .builtInDualWideCamera, .builtInDualCamera] {
+            if let dev = AVCaptureDevice.default(type, for: .video, position: .back) {
+                virtualBack = dev
+                // constituent 顺序与 switchOver 对应：含超广时首个 switchOver
+                // 即切到主摄的倍率 = 显示 1×；无超广（双摄）主摄即 1.0
+                let hasUltra = dev.constituentDevices.contains { $0.deviceType == .builtInUltraWideCamera }
+                if hasUltra, let first = dev.virtualDeviceSwitchOverVideoZoomFactors.first {
+                    virtualWideZoom = CGFloat(truncating: first)
+                } else {
+                    virtualWideZoom = 1
+                }
+                return
+            }
+        }
+        virtualBack = nil
+        virtualWideZoom = 1
+    }
+
     private func discoverLenses() {
         let types: [(String, AVCaptureDevice.DeviceType)] = [
             ("0.5×", .builtInUltraWideCamera),
@@ -217,6 +252,7 @@ final class CameraManager: NSObject, ObservableObject {
             return
         }
         configured = true
+        discoverVirtualBack()
         discoverLenses()
         let type = currentType
         let pos = position
@@ -225,6 +261,7 @@ final class CameraManager: NSObject, ObservableObject {
             self.session.beginConfiguration()
             self.session.sessionPreset = .photo
             self.attachDevice(type: type, position: pos)
+            if pos == .back { self.applyDisplayZoom(1) }
             if self.session.canAddOutput(self.photoOutput) {
                 self.session.addOutput(self.photoOutput)
                 self.photoOutput.maxPhotoQualityPrioritization = .quality
@@ -245,13 +282,44 @@ final class CameraManager: NSObject, ObservableObject {
 
     /// 在 sessionQueue 上调用；须处于 begin/commitConfiguration 之间（configure 首次除外亦可）。
     private func attachDevice(type: AVCaptureDevice.DeviceType, position pos: AVCaptureDevice.Position) {
-        let dev = AVCaptureDevice.default(type, for: .video, position: pos)
+        // 后摄优先虚拟多摄设备（焦段靠变焦实现，不再逐镜头换 input）
+        let dev = (pos == .back ? virtualBack : nil)
+            ?? AVCaptureDevice.default(type, for: .video, position: pos)
             ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: pos)
-        guard let dev, let input = try? AVCaptureDeviceInput(device: dev) else { return }
+        guard let dev else { return }
+        if device === dev, session.inputs.contains(where: { ($0 as? AVCaptureDeviceInput)?.device === dev }) {
+            return // 已是该设备：零重配
+        }
+        let key = dev.uniqueID
+        let input: AVCaptureDeviceInput
+        if let cached = inputCache[key] {
+            input = cached
+        } else if let made = try? AVCaptureDeviceInput(device: dev) {
+            input = made
+            inputCache[key] = made
+        } else { return }
         for old in session.inputs { session.removeInput(old) }
         if session.canAddInput(input) { session.addInput(input) }
         device = dev
         if pos == .back { currentType = dev.deviceType }
+    }
+
+    /// 显示倍率 → 当前设备 videoZoomFactor 并立即生效（sessionQueue 调用，
+    /// 须在 input 已挂载后；lock 失败静默）。虚拟设备：display × 主摄 switchOver。
+    private func applyDisplayZoom(_ display: CGFloat) {
+        guard let dev = device else { return }
+        let target: CGFloat
+        if dev === virtualBack {
+            target = display * virtualWideZoom
+        } else {
+            target = display
+        }
+        do {
+            try dev.lockForConfiguration()
+            let cap = min(dev.maxAvailableVideoZoomFactor, 25 * virtualWideZoom)
+            dev.videoZoomFactor = min(max(target, 1), cap)
+            dev.unlockForConfiguration()
+        } catch {}
     }
 
     /// 设备方向 → 连接旋转角（传感器原生横屏：landscapeLeft=0）
@@ -276,11 +344,22 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     private func applyConnectionSettings(position pos: AVCaptureDevice.Position) {
-        // 前摄传感器安装方向与后摄相反：旋转角取镜像（竖屏后摄90°→前摄270°），
-        // 否则前摄画面 90° 翻转。横屏 0/180 镜像后不变。
+        // 前摄：v1.3.1 镜像角（竖屏 270°）真机仍差 90°，用户反馈
+        // 「再向左翻转 90 度才是正的」→ 前摄旋转角在镜像基础上再减 90°
+        // （向左 = 逆时针，videoRotationAngle 为顺时针故减）。预览帧另在
+        // captureOutput 对前摄做显式 CI 向左旋转兜底（见下），照片/视频走此角。
         let baseAngle = connectionRotationAngle
-        let angle = pos == .front ? (360 - baseAngle).truncatingRemainder(dividingBy: 360) : baseAngle
         for output in [videoOutput, movieOutput, photoOutput] as [AVCaptureOutput] {
+            // 预览(videoOutput)保持镜像角，另在 captureOutput 显式 CI 向左
+            // 转 90°；照片/视频连接角直接减 90°。两者净效果一致、不叠加。
+            let angle: CGFloat
+            if pos == .front {
+                angle = output === videoOutput
+                    ? (360 - baseAngle).truncatingRemainder(dividingBy: 360)
+                    : (360 - baseAngle - 90).truncatingRemainder(dividingBy: 360)
+            } else {
+                angle = baseAngle
+            }
             guard let conn = output.connection(with: .video) else { continue }
             if #available(iOS 17.0, *) {
                 if conn.isVideoRotationAngleSupported(angle) { conn.videoRotationAngle = angle }
@@ -301,11 +380,16 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    private func reconfigureInput(type: AVCaptureDevice.DeviceType, position pos: AVCaptureDevice.Position) {
+    /// 批量重配 input：begin/commit 内一次完成挂载+变焦，连接设置与
+    /// 对焦复位在同一 sessionQueue 块内紧随，避免多次配置变更的卡顿。
+    private func reconfigureInput(type: AVCaptureDevice.DeviceType,
+                                  position pos: AVCaptureDevice.Position,
+                                  displayZoom: CGFloat? = nil) {
         sessionQueue.async { [weak self] in
             guard let self else { return }
             self.session.beginConfiguration()
             self.attachDevice(type: type, position: pos)
+            if let displayZoom { self.applyDisplayZoom(displayZoom) }
             self.session.commitConfiguration()
             self.applyConnectionSettings(position: pos)
             self.resetFocusExposure()
@@ -314,24 +398,70 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    func switchLens(type: AVCaptureDevice.DeviceType, label: String) {
+    /// 焦段切换（0.5×/1×/3×/5×/25× 显示倍率）：虚拟多摄在位时只改
+    /// videoZoomFactor，零 session 重配（治切换卡顿）；在前摄或物理镜头
+    /// 回退时才重配 input，变焦在同一配置块内完成，不再延时补变焦。
+    func setFocal(display: CGFloat, label: String) {
         position = .back
         isFront = false
         lensLabel = label
+        lastDisplayFocal = display
+        lastBackLabel = label
+        zoomFactor = display
         torchOn = false
-        reconfigureInput(type: type, position: .back)
+        syncPreviewConfig()
+        if virtualBack != nil {
+            sessionQueue.async { [weak self] in
+                guard let self else { return }
+                if self.device === self.virtualBack {
+                    self.applyDisplayZoom(display)
+                } else {
+                    self.session.beginConfiguration()
+                    self.attachDevice(type: .builtInWideAngleCamera, position: .back)
+                    self.applyDisplayZoom(display)
+                    self.session.commitConfiguration()
+                    self.applyConnectionSettings(position: .back)
+                    self.resetFocusExposure()
+                }
+            }
+        } else {
+            // 无虚拟设备回退：物理镜头 + 数字变焦（旧映射）
+            let type: AVCaptureDevice.DeviceType
+            let zoom: CGFloat
+            switch display {
+            case ..<0.75: type = .builtInUltraWideCamera; zoom = 1
+            case ..<2: type = .builtInWideAngleCamera; zoom = 1
+            case ..<4: type = .builtInTelephotoCamera; zoom = 1
+            case ..<10: type = .builtInTelephotoCamera; zoom = 1.9
+            default: type = .builtInTelephotoCamera; zoom = 8.3
+            }
+            if availableLenses.contains(where: { $0.type == type }) {
+                reconfigureInput(type: type, position: .back, displayZoom: zoom)
+            } else {
+                reconfigureInput(type: .builtInWideAngleCamera, position: .back,
+                                 displayZoom: display)
+            }
+        }
+    }
+
+    func switchLens(type: AVCaptureDevice.DeviceType, label: String) {
+        // 兼容旧调用：按标签倍率走 setFocal
+        let display = CGFloat(Double(label.replacingOccurrences(of: "×", with: "")) ?? 1)
+        setFocal(display: display, label: label)
     }
 
     func toggleFrontBack() {
         isFront.toggle()
         position = isFront ? .front : .back
         torchOn = false
+        syncPreviewConfig()
         if isFront {
             lensLabel = "前置"
             reconfigureInput(type: .builtInWideAngleCamera, position: .front)
         } else {
-            lensLabel = availableLenses.first { $0.type == currentType }?.label ?? "1×"
-            reconfigureInput(type: currentType, position: .back)
+            lensLabel = lastBackLabel
+            reconfigureInput(type: .builtInWideAngleCamera, position: .back,
+                             displayZoom: lastDisplayFocal)
         }
     }
 
@@ -343,8 +473,12 @@ final class CameraManager: NSObject, ObservableObject {
         guard let dev = device else { return }
         do {
             try dev.lockForConfiguration()
-            if dev.isSubjectAreaChangeMonitoringEnabled == false {
-                dev.isSubjectAreaChangeMonitoringEnabled = true
+            // 关 subject area monitoring：开启时场景变化会把对焦点重置回
+            // 中心，长焦上表现为点按对焦「没反应」；点按后保持用户对焦点。
+            dev.isSubjectAreaChangeMonitoringEnabled = false
+            dev.autoFocusRangeRestriction = .none
+            if dev.isSmoothAutoFocusSupported {
+                dev.isSmoothAutoFocusEnabled = true
             }
             if dev.isFocusPointOfInterestSupported {
                 dev.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5)
@@ -374,29 +508,33 @@ final class CameraManager: NSObject, ObservableObject {
         manualFocus = nil
         let manual = manualExposure
         let orientation = deviceOrientation
+        let front = isFront
         // 在 sessionQueue 内取当前 device，避免切镜头瞬间拿到旧镜头
         sessionQueue.async { [weak self] in
             guard let self, let dev = self.device else { return }
-            // 预览坐标 → 传感器坐标（按当前方向映射）
+            // 预览坐标 → 传感器坐标（按当前方向映射；前摄预览镜像先翻 x）
+            let n = front ? CGPoint(x: 1 - normalized.x, y: normalized.y) : normalized
             let p: CGPoint
             switch orientation {
-            case .landscapeLeft: p = normalized
-            case .landscapeRight: p = CGPoint(x: 1 - normalized.x, y: 1 - normalized.y)
-            case .portraitUpsideDown: p = CGPoint(x: 1 - normalized.y, y: normalized.x)
-            default: p = CGPoint(x: normalized.y, y: 1 - normalized.x)
+            case .landscapeLeft: p = n
+            case .landscapeRight: p = CGPoint(x: 1 - n.x, y: 1 - n.y)
+            case .portraitUpsideDown: p = CGPoint(x: 1 - n.y, y: n.x)
+            default: p = CGPoint(x: n.y, y: 1 - n.x)
             }
             do {
                 try dev.lockForConfiguration()
-                dev.isSubjectAreaChangeMonitoringEnabled = true
+                // 可靠点按对焦：关 subject area monitoring（防对焦点被
+                // 场景变化重置）、范围限制 .none（防长焦被限远距），
+                // 设点 + 持续连续对焦——此前同 lock 内 continuous→设点→
+                // autoFocus 三连被系统合并忽略，且单次对焦锁定后近处
+                // 变化不再重对焦。虚拟多摄上系统按距离自动切 constituent
+                // 镜头，3×/5× 近距离切主摄对焦（同原相机）。
+                dev.isSubjectAreaChangeMonitoringEnabled = false
+                dev.autoFocusRangeRestriction = .none
                 if dev.isFocusPointOfInterestSupported {
-                    // 先切连续对焦再设点+单次对焦，确保每次点按都重新触发
-                    // （已处于 autoFocus 时直接设点不会重对焦，长焦上表现为没反应）
+                    dev.focusPointOfInterest = p
                     if dev.isFocusModeSupported(.continuousAutoFocus) {
                         dev.focusMode = .continuousAutoFocus
-                    }
-                    dev.focusPointOfInterest = p
-                    if dev.isFocusModeSupported(.autoFocus) {
-                        dev.focusMode = .autoFocus
                     }
                 }
                 if dev.isExposurePointOfInterestSupported {
@@ -474,17 +612,11 @@ final class CameraManager: NSObject, ObservableObject {
         flashOn.toggle()
     }
 
-    /// 数字变焦（焦段刻度 70/131/25× 用；上限取设备 maxAvailableVideoZoomFactor 与 25 的较小值）。
+    /// 显示倍率变焦（捏合等调用）：虚拟设备按主摄 switchOver 换算。
     func setZoom(_ factor: CGFloat) {
         zoomFactor = factor
         sessionQueue.async { [weak self] in
-            guard let self, let dev = self.device else { return }
-            do {
-                try dev.lockForConfiguration()
-                let cap = min(dev.maxAvailableVideoZoomFactor, 25)
-                dev.videoZoomFactor = min(max(factor, 1), cap)
-                dev.unlockForConfiguration()
-            } catch {}
+            self?.applyDisplayZoom(factor)
         }
     }
 
@@ -664,6 +796,10 @@ final class CameraManager: NSObject, ObservableObject {
             }
         }
         settings.photoQualityPrioritization = quality
+        if !shutterSoundOn, #available(iOS 18.0, *),
+           photoOutput.isShutterSoundSuppressionSupported {
+            settings.isShutterSoundSuppressionEnabled = true
+        }
         settings.isHighResolutionPhotoEnabled = highResolution && rawMode == .none
         if flashOn, device?.hasFlash == true {
             settings.flashMode = .on
@@ -684,6 +820,7 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     private func ciImage(from data: Data) -> CIImage? {
+        // 前摄成片方向由 photoOutput 连接角（镜像-90°）决定，此处不叠加旋转
         CIImage(data: data, options: [.applyOrientationProperty: true])
     }
 
@@ -1335,7 +1472,9 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         let ratio = nightAspectRatio
         nightLock.unlock()
         if accumulating {
-            var frame = ImagePipeline.crop(CIImage(cvPixelBuffer: pb), ratio: ratio)
+            var rawFrame = CIImage(cvPixelBuffer: pb)
+            if currentPreviewConfig().isFront { rawFrame = rawFrame.oriented(.left) }
+            var frame = ImagePipeline.crop(rawFrame, ratio: ratio)
             if frame.extent.width > 1280 {
                 let s = 1280 / frame.extent.width
                 frame = frame.transformed(by: CGAffineTransform(scaleX: s, y: s))
@@ -1376,7 +1515,11 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         // 预览处理全程在 videoQueue（此前在主线程逐帧渲染，23 镜头取景卡顿延迟）：
         // 长边压到 960 + 轻量色彩链（无颗粒/暗角），只把成品图发回主线程。
         let cfg = currentPreviewConfig()
-        var img = ImagePipeline.crop(CIImage(cvPixelBuffer: pb), ratio: cfg.ratio)
+        var raw = CIImage(cvPixelBuffer: pb)
+        // 前摄预览向左转 90°（逆时针）：连接角在部分输出上不生效，
+        // 显式 CI 旋转保证取景方向与用户反馈一致，裁切前旋转保画幅。
+        if cfg.isFront { raw = raw.oriented(.left) }
+        var img = ImagePipeline.crop(raw, ratio: cfg.ratio)
         let longSide = max(img.extent.width, img.extent.height)
         if longSide > 960 {
             let scale = 960 / longSide

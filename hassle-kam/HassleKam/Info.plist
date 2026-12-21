@@ -9,8 +9,8 @@
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>1.3.1</string>
-	<key>CFBundleVersion</key><string>131</string>
+	<key>CFBundleShortVersionString</key><string>1.3.2</string>
+	<key>CFBundleVersion</key><string>132</string>
 	<key>LSRequiresIPhoneOS</key><true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于把拍摄地点写入照片 EXIF 并显示在边框上，可在设置中关闭。</string>

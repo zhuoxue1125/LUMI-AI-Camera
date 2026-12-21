@@ -947,6 +947,7 @@ struct ContentView: View {
     @AppStorage("hk.heif") private var useHEIFStored = true
     @AppStorage("hk.jpegQuality") private var jpegQualityStored = 0.92
     @AppStorage("xcam.developAnim") private var developAnim = true
+    @AppStorage("xcam.shutterSound") private var shutterSoundOn = true
     @AppStorage("xcam.portraitBlur") private var portraitBlurStored = false
     @State private var developProgress: Double = 1
     @State private var showDevelop = false
@@ -1053,6 +1054,7 @@ struct ContentView: View {
             camera.setDeviceOrientation(o)
         }
         .onChange(of: volumeShutter) { on in volumeMonitor.enabled = on }
+        .onChange(of: shutterSoundOn) { on in camera.shutterSoundOn = on }
         .onChange(of: volumeMonitor.triggerCount) { _ in
             if volumeShutter && phase == .camera { doCapture() }
         }
@@ -1082,6 +1084,7 @@ struct ContentView: View {
         camera.showPeaking = peaking
         camera.showZebra = zebra
         camera.useProRAW = useProRAWStored
+        camera.shutterSoundOn = shutterSoundOn
         camera.useHEIF = useHEIFStored
         camera.jpegQuality = jpegQualityStored
         camera.portraitBlur = portraitBlurStored
@@ -1225,7 +1228,7 @@ struct ContentView: View {
 
     private func doCapture() {
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-        ShutterSound.shared.play(mode: xcamMode)
+        if shutterSoundOn { ShutterSound.shared.play(mode: xcamMode) }
         camera.capture(timerSeconds: timerSeconds)
     }
 
@@ -1553,33 +1556,10 @@ struct ContentView: View {
 
     private func setFocal(_ focal: String) {
         selectedFocal = focal
-        func lens(_ type: AVCaptureDevice.DeviceType, _ label: String) -> Bool {
-            guard camera.availableLenses.contains(where: { $0.type == type }) else { return false }
-            camera.switchLens(type: type, label: label)
-            return true
-        }
-        switch focal {
-        case "0.5×":
-            if !lens(.builtInUltraWideCamera, "0.5×") { camera.setZoom(1) }
-            else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { camera.setZoom(1) } }
-        case "1×":
-            if !lens(.builtInWideAngleCamera, "1×") { camera.setZoom(1) }
-            else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { camera.setZoom(1) } }
-        case "3×":
-            if lens(.builtInTelephotoCamera, "3×") {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { camera.setZoom(1) }
-            } else { camera.setZoom(3) }
-        case "5×":
-            // 先切长焦镜头再在其上变焦（此前停留在当前镜头数字放大，
-            // 且切镜头后对焦状态残留导致点按对焦没反应）
-            if lens(.builtInTelephotoCamera, "5×") {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { camera.setZoom(1.9) }
-            } else { camera.setZoom(5.7) }
-        default:
-            if lens(.builtInTelephotoCamera, "25×") {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { camera.setZoom(8.3) }
-            } else { camera.setZoom(25) }
-        }
+        // 虚拟多摄：切焦段只改变焦倍率，零 session 重配（治切换卡顿），
+        // 3×/5× 近距离系统自动切主摄对焦（同原相机）
+        let display = CGFloat(Double(focal.replacingOccurrences(of: "×", with: "")) ?? 1)
+        camera.setFocal(display: display, label: focal)
     }
 
     private var intensityGrainRow: some View {
@@ -1719,7 +1699,7 @@ struct ContentView: View {
                           onTap: { doCapture() },
                           onBurstStart: {
                               UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                              ShutterSound.shared.play(mode: xcamMode)
+                              if shutterSoundOn { ShutterSound.shared.play(mode: xcamMode) }
                               camera.burstStart()
                           },
                           onBurstStop: { camera.burstStop() })
@@ -2543,6 +2523,7 @@ struct ContentView: View {
     private var settingsSheet: some View {
         SettingsSheet(palette: palette, currentFrame: frameStyle, modeName: xcamMode.name,
                       frameStyles: frameStyles, volumeShutter: $volumeShutter, developAnim: $developAnim,
+                      shutterSoundOn: $shutterSoundOn,
                       onSelectFrame: { f in setFrameStyle(f) },
                       onFrameTextChange: { t in camera.frameText = t })
         .presentationDetents([.medium, .large])
@@ -2614,6 +2595,7 @@ struct SettingsSheet: View {
     let frameStyles: [FrameStyle]
     @Binding var volumeShutter: Bool
     @Binding var developAnim: Bool
+    @Binding var shutterSoundOn: Bool
     let onSelectFrame: (FrameStyle) -> Void
     var onFrameTextChange: (FrameTextSettings) -> Void = { _ in }
     @State private var frameText = FrameTextSettings.load()
@@ -2751,6 +2733,9 @@ struct SettingsSheet: View {
                     }
 
                     sectionTitle("拍摄 CAPTURE")
+                    EngravedToggle(title: "拍照提示音", isOn: $shutterSoundOn, palette: palette)
+                    Text("关闭后不播放快门声（系统支持时同时抑制系统快门声）。")
+                        .font(.system(size: 11)).foregroundColor(palette.dimText)
                     EngravedToggle(title: "音量键快门", isOn: $volumeShutter, palette: palette)
                     EngravedToggle(title: "显影动画", isOn: $developAnim, palette: palette)
                     Text("拍完品牌专属显影动画，约 1.4 秒；点画面可跳过，不挡快门。")
@@ -2774,10 +2759,10 @@ struct SettingsSheet: View {
                         HStack {
                             EngravedLabel(text: "X CAMERA", size: 12, color: palette.bodyText, tracking: 3)
                             Spacer()
-                            Text("1.3.1").font(.system(size: 13, weight: .bold, design: .monospaced))
+                            Text("1.3.2").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("X相机 v1.3.1：柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("X相机 v1.3.2：柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
