@@ -4366,7 +4366,7 @@ struct SettingsSheet: View {
                             Text("1.4.6").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("zcam v1.4.6：品牌相机图标（哈苏/柯达/法新社/徕卡/富士/理光/松下）、边框移入设置、左下改为冲洗暗房、滤镜分类与柯达精简、暗房红灯 UI 与显影动画、胶片增至 18 款、成品灰蒙蒙修复、观片台可删除。柯达 / 徕卡 / 哈苏 / 法新社 / 富士 / 理光 / 松下七机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("zcam v1.4.6：品牌相机图标（哈苏/柯达/法新社/徕卡/富士/理光/松下）、边框移入设置、左下改为冲洗暗房、滤镜分类与柯达精简、暗房红灯 UI 与显影动画、胶片增至 37 款/相纸 9 款（功能参照 SpektraLens/Kromar，GPL-3.0，参数独立近似）、成品灰蒙蒙修复、观片台可删除。柯达 / 徕卡 / 哈苏 / 法新社 / 富士 / 理光 / 松下七机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
@@ -5246,6 +5246,22 @@ struct EditParams: Equatable {
     var temperature: Double = 6500
     var tint: Double = 0
     var dehaze: Double = 0
+    // Kromar 式扩展：曲线 / 通道 / 柔焦 / 局部蒙版 / 边框印记
+    var curveShadow: Double = 0.25
+    var curveMid: Double = 0.5
+    var curveHigh: Double = 0.75
+    var chanR: Double = 1
+    var chanG: Double = 1
+    var chanB: Double = 1
+    var softFocus: Double = 0
+    var maskType: String = "无"
+    var maskAmount: Double = 0
+    var maskRadius: Double = 0.5
+    var frameLabel: String = "无边框"
+    var ledStamp = false
+    var signature: String = ""
+    var blendMode: String = "正常"
+    var blendOpacity: Double = 0.5
 }
 
 enum PhotoEditEngine {
@@ -5382,6 +5398,74 @@ enum PhotoEditEngine {
                 }
             }
         }
+        if abs(p.curveShadow - 0.25) > 0.005 || abs(p.curveMid - 0.5) > 0.005 || abs(p.curveHigh - 0.75) > 0.005 {
+            let f = CIFilter(name: "CIToneCurve")!
+            f.setValue(img, forKey: kCIInputImageKey)
+            f.setValue(CIVector(x: 0, y: 0), forKey: "inputPoint0")
+            f.setValue(CIVector(x: 0.25, y: CGFloat(p.curveShadow)), forKey: "inputPoint1")
+            f.setValue(CIVector(x: 0.5, y: CGFloat(p.curveMid)), forKey: "inputPoint2")
+            f.setValue(CIVector(x: 0.75, y: CGFloat(p.curveHigh)), forKey: "inputPoint3")
+            f.setValue(CIVector(x: 1, y: 1), forKey: "inputPoint4")
+            img = f.outputImage ?? img
+        }
+        if abs(p.chanR - 1) > 0.005 || abs(p.chanG - 1) > 0.005 || abs(p.chanB - 1) > 0.005 {
+            let f = CIFilter(name: "CIColorMatrix")!
+            f.setValue(img, forKey: kCIInputImageKey)
+            f.setValue(CIVector(x: CGFloat(p.chanR), y: 0, z: 0, w: 0), forKey: "inputRVector")
+            f.setValue(CIVector(x: 0, y: CGFloat(p.chanG), z: 0, w: 0), forKey: "inputGVector")
+            f.setValue(CIVector(x: 0, y: 0, z: CGFloat(p.chanB), w: 0), forKey: "inputBVector")
+            img = f.outputImage ?? img
+        }
+        if p.softFocus > 0.005 {
+            let blur = CIFilter(name: "CIGaussianBlur")!
+            blur.setValue(img, forKey: kCIInputImageKey)
+            blur.setValue(2 + p.softFocus * 14, forKey: kCIInputRadiusKey)
+            if let glow = blur.outputImage?.cropped(to: img.extent) {
+                let screen = CIFilter(name: "CIScreenBlendMode")!
+                screen.setValue(glow, forKey: kCIInputImageKey)
+                screen.setValue(img, forKey: kCIInputBackgroundImageKey)
+                if let screened = screen.outputImage?.cropped(to: img.extent) {
+                    let mix = CIFilter(name: "CIDissolveTransition")!
+                    mix.setValue(img, forKey: kCIInputImageKey)
+                    mix.setValue(screened, forKey: kCIInputTargetImageKey)
+                    mix.setValue(p.softFocus * 0.75, forKey: kCIInputTimeKey)
+                    img = mix.outputImage?.cropped(to: img.extent) ?? img
+                }
+            }
+        }
+        if p.maskType != "无", abs(p.maskAmount) > 0.005 {
+            // 局部蒙版：径向/线性渐变区域内曝光调整（双阶段中的成片后阶段）
+            let e = img.extent
+            let bright = CIFilter(name: "CIExposureAdjust")!
+            bright.setValue(img, forKey: kCIInputImageKey)
+            bright.setValue(p.maskAmount, forKey: kCIInputEVKey)
+            if let adjusted = bright.outputImage {
+                let mask: CIImage?
+                if p.maskType == "径向" {
+                    let g = CIFilter(name: "CIRadialGradient")!
+                    g.setValue(CIVector(x: e.midX, y: e.midY), forKey: "inputCenter")
+                    g.setValue(min(e.width, e.height) * CGFloat(p.maskRadius) * 0.5, forKey: "inputRadius0")
+                    g.setValue(min(e.width, e.height) * CGFloat(p.maskRadius) * 0.85, forKey: "inputRadius1")
+                    g.setValue(CIColor.white, forKey: "inputColor0")
+                    g.setValue(CIColor.black, forKey: "inputColor1")
+                    mask = g.outputImage?.cropped(to: e)
+                } else {
+                    let g = CIFilter(name: "CILinearGradient")!
+                    g.setValue(CIVector(x: e.minX, y: e.maxY), forKey: "inputPoint0")
+                    g.setValue(CIVector(x: e.minX, y: e.maxY - e.height * CGFloat(p.maskRadius)), forKey: "inputPoint1")
+                    g.setValue(CIColor.white, forKey: "inputColor0")
+                    g.setValue(CIColor.black, forKey: "inputColor1")
+                    mask = g.outputImage?.cropped(to: e)
+                }
+                if let mask {
+                    let blend = CIFilter(name: "CIBlendWithMask")!
+                    blend.setValue(adjusted, forKey: kCIInputImageKey)
+                    blend.setValue(img, forKey: kCIInputBackgroundImageKey)
+                    blend.setValue(mask, forKey: kCIInputMaskImageKey)
+                    img = blend.outputImage?.cropped(to: e) ?? img
+                }
+            }
+        }
         if p.vignette > 0.005 {
             let f = CIFilter(name: "CIVignette")!
             f.setValue(img, forKey: kCIInputImageKey)
@@ -5464,7 +5548,7 @@ struct PhotoEditorView: View {
     var onClose: () -> Void
     var onSaved: () -> Void
 
-    @State private var tab = "构图"
+    @State private var tab = "胶片"
     @State private var params = EditParams()
     @State private var sourceCI: CIImage? = nil
     @State private var preview: UIImage? = nil
@@ -5472,8 +5556,19 @@ struct PhotoEditorView: View {
     @State private var saving = false
     @State private var status = ""
     @State private var renderToken = 0
+    @State private var undoStack: [EditParams] = []
+    @State private var redoStack: [EditParams] = []
+    @State private var lastParams = EditParams()
+    @State private var showHistogram = false
+    @State private var comparing = false
+    @State private var lightTheme = false
+    @State private var exportURL: URL? = nil
+    @State private var showExportShare = false
+    @State private var blendImage: UIImage? = nil
+    @State private var recentAssets: [PHAsset] = []
+    @State private var showBlendPicker = false
 
-    private let tabs = ["构图", "快速编辑", "影调", "胶片", "色彩"]
+    private let tabs = ["胶片", "调整", "边框", "质感", "裁切"]
     private let cropOptions: [(String, Double)] = [
         ("Insta", 4.0 / 5.0), ("宽屏", 16.0 / 9.0), ("全景", 65.0 / 24.0),
         ("3:2", 3.0 / 2.0), ("正方形", 1), ("原始", 0),
@@ -5488,8 +5583,30 @@ struct PhotoEditorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("编辑").font(.system(size: 17, weight: .bold, design: .serif)).foregroundColor(.white)
+            HStack(spacing: 14) {
+                Text("编辑").font(.system(size: 17, weight: .bold, design: .serif))
+                    .foregroundColor(lightTheme ? .black : .white)
+                Button { undo() } label: {
+                    Image(systemName: "arrow.uturn.backward").foregroundColor(undoStack.isEmpty ? .gray : Color(hk: 0xFFC72C))
+                }.buttonStyle(.plain).disabled(undoStack.isEmpty)
+                Button { redo() } label: {
+                    Image(systemName: "arrow.uturn.forward").foregroundColor(redoStack.isEmpty ? .gray : Color(hk: 0xFFC72C))
+                }.buttonStyle(.plain).disabled(redoStack.isEmpty)
+                Button { showHistogram.toggle() } label: {
+                    Image(systemName: "chart.bar.xaxis").foregroundColor(showHistogram ? Color(hk: 0xFFC72C) : .white.opacity(0.8))
+                }.buttonStyle(.plain)
+                Button { lightTheme.toggle() } label: {
+                    Image(systemName: lightTheme ? "moon.fill" : "sun.max.fill").foregroundColor(.white.opacity(0.8))
+                }.buttonStyle(.plain)
+                Menu {
+                    Button("导出 3D LUT (.cube 33)") { exportLUT(size: 33) }
+                    Button("导出 3D LUT (.cube 65)") { exportLUT(size: 65) }
+                    Button("导出 16-bit PNG") { exportLossless(tiff: false) }
+                    Button("导出 16-bit TIFF") { exportLossless(tiff: true) }
+                    Button("双重曝光：叠加一张") { loadRecentForBlend() }
+                } label: {
+                    Image(systemName: "square.and.arrow.up").foregroundColor(.white.opacity(0.85))
+                }
                 Spacer()
                 if rendering { ProgressView().tint(Color(hk: 0xFFC72C)) }
                 if !status.isEmpty {
@@ -5500,9 +5617,32 @@ struct PhotoEditorView: View {
 
             ZStack {
                 Color.white.opacity(0.04)
-                if let preview {
-                    Image(uiImage: preview).resizable().aspectRatio(contentMode: .fit)
-                        .padding(8)
+                if comparing, let sourceCI, let orig = PhotoEditEngine.uiImage(sourceCI) {
+                    Image(uiImage: orig).resizable().aspectRatio(contentMode: .fit).padding(8)
+                    VStack { HStack { Text("原图").font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.black).padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(Color(hk: 0xFFC72C))); Spacer() }; Spacer() }
+                        .padding(14)
+                } else if let preview {
+                    ZStack {
+                        Image(uiImage: preview).resizable().aspectRatio(contentMode: .fit)
+                        if let blendImage {
+                            Image(uiImage: blendImage).resizable().aspectRatio(contentMode: .fill)
+                                .opacity(params.blendOpacity)
+                                .blendMode(params.blendMode == "滤色" ? .screen
+                                           : params.blendMode == "正片叠底" ? .multiply
+                                           : params.blendMode == "叠加" ? .overlay : .normal)
+                                .clipped()
+                        }
+                    }
+                    .padding(8)
+                    .onLongPressGesture(minimumDuration: 0.25, pressing: { pressing in
+                        comparing = pressing
+                    }) {}
+                    if showHistogram {
+                        VStack { HStack { Spacer(); HistogramMini(image: preview) }; Spacer() }
+                            .padding(14)
+                    }
                 } else {
                     ProgressView().tint(palette.accent).scaleEffect(1.4)
                 }
@@ -5553,15 +5693,27 @@ struct PhotoEditorView: View {
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(Color.black)
         }
-        .background(Color.black.ignoresSafeArea())
+        .background((lightTheme ? Color(hk: 0xF2EFE9) : Color.black).ignoresSafeArea())
         .onAppear { loadSource() }
-        .onChange(of: params) { _ in scheduleRender() }
+        .onChange(of: params) { newValue in
+            if newValue != lastParams {
+                undoStack.append(lastParams)
+                if undoStack.count > 40 { undoStack.removeFirst() }
+                redoStack.removeAll()
+                lastParams = newValue
+            }
+            scheduleRender()
+        }
+        .sheet(isPresented: $showExportShare) {
+            if let exportURL { ShareSheet(items: [exportURL]) }
+        }
+        .sheet(isPresented: $showBlendPicker) { blendPicker }
     }
 
     @ViewBuilder
     private var tabContent: some View {
         switch tab {
-        case "构图":
+        case "裁切":
             VStack(spacing: 8) {
                 RulerControl(title: "透视校正", value: $params.perspective, range: -1...1,
                              format: { String(format: "%.0f", $0 * 45) }, vertical: false)
@@ -5605,7 +5757,7 @@ struct PhotoEditorView: View {
                 .padding(.horizontal, 14)
             }
             .padding(.vertical, 10)
-        case "快速编辑":
+        case "胶片":
             VStack(spacing: 8) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
@@ -5621,18 +5773,68 @@ struct PhotoEditorView: View {
                     .padding(.horizontal, 26)
                 Spacer()
             }
-        case "影调":
-            HStack(spacing: 6) {
-                RulerControl(title: "曝光", value: $params.exposure, range: -2...2,
-                             format: { String(format: "%+.1f", $0) })
-                RulerControl(title: "FUSION", value: $params.fusion, range: 0...1,
-                             format: { String(format: "%.0f", $0 * 100) })
-                RulerControl(title: "局部对比度", value: $params.localContrast, range: -1...1,
-                             format: { String(format: "%+.0f", $0 * 100) })
+        case "调整":
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 6) {
+                    HStack(spacing: 6) {
+                        RulerControl(title: "曝光", value: $params.exposure, range: -2...2,
+                                     format: { String(format: "%+.1f", $0) })
+                        RulerControl(title: "FUSION", value: $params.fusion, range: 0...1,
+                                     format: { String(format: "%.0f", $0 * 100) })
+                        RulerControl(title: "局部对比度", value: $params.localContrast, range: -1...1,
+                                     format: { String(format: "%+.0f", $0 * 100) })
+                        RulerControl(title: "色温", value: $params.temperature, range: 2500...9000,
+                                     format: { String(format: "%.0fK", $0) })
+                        RulerControl(title: "去朦胧", value: $params.dehaze, range: -1...1,
+                                     format: { String(format: "%+.0f", $0 * 100) })
+                    }
+                    .frame(maxWidth: .infinity)
+                    adjustSlider("曲线·暗部", $params.curveShadow, 0...0.6)
+                    adjustSlider("曲线·中间调", $params.curveMid, 0.2...0.8)
+                    adjustSlider("曲线·高光", $params.curveHigh, 0.4...1)
+                    adjustSlider("通道 R", $params.chanR, 0.5...1.5)
+                    adjustSlider("通道 G", $params.chanG, 0.5...1.5)
+                    adjustSlider("通道 B", $params.chanB, 0.5...1.5)
+                    adjustSlider("柔焦", $params.softFocus, 0...1)
+                    HStack(spacing: 8) {
+                        Text("局部蒙版").font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
+                        ForEach(["无", "径向", "线性"], id: \.self) { m in
+                            Button { params.maskType = m } label: {
+                                Text(m).font(.system(size: 11.5, weight: params.maskType == m ? .bold : .regular))
+                                    .foregroundColor(params.maskType == m ? .black : .white.opacity(0.8))
+                                    .padding(.horizontal, 11).padding(.vertical, 6)
+                                    .background(Capsule().fill(params.maskType == m ? Color(hk: 0xFFC72C) : Color.white.opacity(0.10)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    adjustSlider("蒙版曝光", $params.maskAmount, -2...2)
+                    adjustSlider("蒙版范围", $params.maskRadius, 0.1...1)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(wbPresets, id: \.0) { wb in
+                                Button {
+                                    params.temperature = wb.1
+                                    params.tint = wb.2
+                                } label: {
+                                    Text(wb.0).font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.85))
+                                        .padding(.horizontal, 13).padding(.vertical, 8)
+                                        .background(Capsule().fill(Color.white.opacity(0.10)))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                    }
+                }
+                .padding(.vertical, 10)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-        case "胶片":
+        case "边框":
+            frameTab
+        case "质感":
             VStack(spacing: 4) {
                 HStack(spacing: 2) {
                     RulerControl(title: "颗粒", value: $params.grain, range: 0...0.16,
@@ -5691,6 +5893,19 @@ struct PhotoEditorView: View {
         }
     }
 
+
+    private func adjustSlider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
+        HStack(spacing: 10) {
+            Text(title).font(.system(size: 12)).foregroundColor(.white.opacity(0.85))
+                .frame(width: 86, alignment: .leading)
+            Slider(value: value, in: range).tint(Color(hk: 0xFFC72C))
+            Text(String(format: "%.2f", value.wrappedValue))
+                .font(.system(size: 11, design: .monospaced)).foregroundColor(Color(hk: 0xFFC72C))
+                .frame(width: 44)
+        }
+        .padding(.horizontal, 16)
+    }
+
     private func composeButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
@@ -5722,16 +5937,169 @@ struct PhotoEditorView: View {
         .buttonStyle(.plain)
     }
 
+
+    private var frameTab: some View {
+        VStack(spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(["无边框", "135全幅齿孔", "正片夹", "645", "120", "Super 8", "4×5", "白档案卡", "黑档案卡"], id: \.self) { name in
+                        Button { params.frameLabel = name } label: {
+                            VStack(spacing: 4) {
+                                RoundedRectangle(cornerRadius: 3)
+                                    .stroke(params.frameLabel == name ? Color(hk: 0xFFC72C) : Color.white.opacity(0.55), lineWidth: 1.8)
+                                    .frame(width: 40, height: 28)
+                                    .overlay(RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.18))
+                                        .frame(width: 28, height: 18))
+                                Text(name).font(.system(size: 10.5, weight: params.frameLabel == name ? .bold : .regular))
+                                    .foregroundColor(params.frameLabel == name ? Color(hk: 0xFFC72C) : .white.opacity(0.8))
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 10)
+                                .fill(params.frameLabel == name ? Color(hk: 0xFFC72C).opacity(0.16) : Color.white.opacity(0.06)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+            }
+            HStack(spacing: 14) {
+                Toggle("LED 日期印记", isOn: $params.ledStamp)
+                    .font(.system(size: 12.5)).foregroundColor(.white).tint(Color(hk: 0xFFC72C))
+                    .frame(width: 150)
+                TextField("签名水印", text: $params.signature)
+                    .font(.system(size: 13)).foregroundColor(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.10)))
+            }
+            .padding(.horizontal, 16)
+            HStack(spacing: 8) {
+                Text("双重曝光").font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
+                ForEach(["正常", "滤色", "正片叠底", "叠加"], id: \.self) { mode in
+                    Button { params.blendMode = mode } label: {
+                        Text(mode).font(.system(size: 11.5, weight: params.blendMode == mode ? .bold : .regular))
+                            .foregroundColor(params.blendMode == mode ? .black : .white.opacity(0.8))
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(Capsule().fill(params.blendMode == mode ? Color(hk: 0xFFC72C) : Color.white.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Slider(value: $params.blendOpacity, in: 0...1).tint(Color(hk: 0xFFC72C)).frame(width: 90)
+            }
+            .padding(.horizontal, 16)
+            Spacer()
+        }
+        .padding(.vertical, 10)
+    }
+
+    private var blendPicker: some View {
+        VStack(spacing: 12) {
+            Text("选择叠加照片").font(.system(size: 16, weight: .bold)).foregroundColor(.white)
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
+                    ForEach(recentAssets, id: \.localIdentifier) { a in
+                        BlendThumb(asset: a) { img in
+                            blendImage = img
+                            showBlendPicker = false
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(Color.black.ignoresSafeArea())
+    }
+
+    private func loadRecentForBlend() {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.fetchLimit = 60
+        let result = PHAsset.fetchAssets(with: .image, options: options)
+        var list: [PHAsset] = []
+        result.enumerateObjects { a, _, _ in list.append(a) }
+        recentAssets = list
+        showBlendPicker = true
+    }
+
+    private func undo() {
+        guard let prev = undoStack.popLast() else { return }
+        redoStack.append(params)
+        lastParams = prev
+        params = prev
+    }
+    private func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(params)
+        lastParams = next
+        params = next
+    }
+
+    /// 当前调整导出为 3D LUT（.cube）：以预设/影调/色彩参数近似变换恒等网格
+    private func exportLUT(size: Int) {
+        let p = params
+        DispatchQueue.global(qos: .userInitiated).async {
+            var lines = ["TITLE \"zcam LUT\"", "LUT_3D_SIZE \(size)", "DOMAIN_MIN 0 0 0", "DOMAIN_MAX 1 1 1"]
+            let preset = FilmPreset.lookup(id: p.presetId)
+            for b in 0..<size { for g in 0..<size { for r in 0..<size {
+                var v = (Double(r) / Double(size - 1), Double(g) / Double(size - 1), Double(b) / Double(size - 1))
+                let lum = 0.299 * v.0 + 0.587 * v.1 + 0.114 * v.2
+                let sat = (preset?.saturation ?? 1) * (1 + p.dehaze * 0.18)
+                v = (lum + (v.0 - lum) * sat, lum + (v.1 - lum) * sat, lum + (v.2 - lum) * sat)
+                let con = (preset?.contrast ?? 1) * (1 + p.dehaze * 0.22)
+                v = ((v.0 - 0.5) * con + 0.5, (v.1 - 0.5) * con + 0.5, (v.2 - 0.5) * con + 0.5)
+                let ev = pow(2.0, p.exposure)
+                let warm = (6500 - p.temperature) / 6500 * 0.12
+                v = (v.0 * ev * p.chanR * (1 + warm), v.1 * ev * p.chanG, v.2 * ev * p.chanB * (1 - warm))
+                func cl(_ x: Double) -> String { String(format: "%.6f", min(1, max(0, x))) }
+                lines.append("\(cl(v.0)) \(cl(v.1)) \(cl(v.2))")
+            } } }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("zcam-\(size).cube")
+            try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+            DispatchQueue.main.async { exportURL = url; showExportShare = true }
+        }
+    }
+
+    private func exportLossless(tiff: Bool) {
+        guard let fullCI else { return }
+        let p = params
+        status = "正在导出…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let rendered = PhotoEditEngine.render(fullCI, p)
+            let ctx = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent(tiff ? "zcam-16bit.tiff" : "zcam-16bit.png")
+            do {
+                if tiff {
+                    try ctx.writeTIFFRepresentation(of: rendered, to: url,
+                        format: .RGBA16, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+                } else {
+                    try ctx.writePNGRepresentation(of: rendered, to: url,
+                        format: .RGBA16, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+                }
+                DispatchQueue.main.async { status = ""; exportURL = url; showExportShare = true }
+            } catch {
+                DispatchQueue.main.async { status = "导出失败" }
+            }
+        }
+    }
+
     private func loadSource() {
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.isNetworkAccessAllowed = true
         PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, orientation, _ in
-            guard let data, var ci = CIImage(data: data) else {
+            guard let data else {
                 DispatchQueue.main.async { status = "读取原图失败" }
                 return
             }
-            ci = ci.oriented(forExifOrientation: Int32(orientation.rawValue))
+            var ci: CIImage
+            if let raw = CIRAWFilter(imageData: data, identifierHint: nil), let out = raw.outputImage {
+                ci = out
+            } else if let plain = CIImage(data: data) {
+                ci = plain.oriented(forExifOrientation: Int32(orientation.rawValue))
+            } else {
+                DispatchQueue.main.async { status = "读取原图失败" }
+                return
+            }
             // 预览用降采样副本，保存时用原图重渲染
             let scale = min(1, 1100 / max(ci.extent.width, ci.extent.height))
             let small = ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
@@ -5768,10 +6136,11 @@ struct PhotoEditorView: View {
         let p = params
         DispatchQueue.global(qos: .userInitiated).async {
             let rendered = PhotoEditEngine.render(fullCI, p)
-            guard let ui = PhotoEditEngine.uiImage(rendered) else {
+            guard var ui = PhotoEditEngine.uiImage(rendered) else {
                 DispatchQueue.main.async { saving = false; status = "处理失败" }
                 return
             }
+            ui = Self.decorate(ui, params: p, blend: blendImage)
             PHPhotoLibrary.shared().performChanges({
                 PHAssetChangeRequest.creationRequestForAsset(from: ui)
             }) { success, error in
@@ -5938,4 +6307,155 @@ struct ShareSheet: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+
+
+extension PhotoEditorView {
+    /// 边框（物理片门近似）+ LED 日期印记 + 签名水印 + 双重曝光合成
+    static func decorate(_ image: UIImage, params p: EditParams, blend: UIImage?) -> UIImage {
+        var base = image
+        if let blend {
+            let size = base.size
+            let renderer = UIGraphicsImageRenderer(size: size)
+            base = renderer.image { _ in
+                base.draw(in: CGRect(origin: .zero, size: size))
+                let mode: CGBlendMode = p.blendMode == "滤色" ? .screen
+                    : p.blendMode == "正片叠底" ? .multiply
+                    : p.blendMode == "叠加" ? .overlay : .normal
+                blend.draw(in: CGRect(origin: .zero, size: size), blendMode: mode, alpha: CGFloat(p.blendOpacity))
+            }
+        }
+        let w = base.size.width
+        var border: CGFloat = 0
+        var bg = UIColor.black
+        var sprockets = false
+        switch p.frameLabel {
+        case "135全幅齿孔": border = w * 0.07; sprockets = true
+        case "正片夹": border = w * 0.06; bg = UIColor(white: 0.92, alpha: 1)
+        case "645", "120": border = w * 0.05
+        case "Super 8": border = w * 0.09; sprockets = true
+        case "4×5": border = w * 0.08; bg = UIColor(white: 0.15, alpha: 1)
+        case "白档案卡": border = w * 0.06; bg = .white
+        case "黑档案卡": border = w * 0.06; bg = UIColor(white: 0.08, alpha: 1)
+        default: border = 0
+        }
+        let bottomExtra = border > 0 ? border * 0.7 : 0
+        let canvas = CGSize(width: base.size.width + border * 2,
+                            height: base.size.height + border * 2 + bottomExtra)
+        let renderer = UIGraphicsImageRenderer(size: canvas)
+        return renderer.image { ctx in
+            if border > 0 {
+                bg.setFill()
+                ctx.fill(CGRect(origin: .zero, size: canvas))
+            }
+            base.draw(in: CGRect(x: border, y: border, width: base.size.width, height: base.size.height))
+            if sprockets {
+                UIColor(white: 0.85, alpha: 0.9).setFill()
+                let holeW = border * 0.42, holeH = border * 0.30, gap = holeW * 1.7
+                var x = gap * 0.6
+                while x + holeW < canvas.width {
+                    ctx.fill(CGRect(x: x, y: border * 0.32, width: holeW, height: holeH))
+                    ctx.fill(CGRect(x: x, y: canvas.height - border * 0.32 - holeH, width: holeW, height: holeH))
+                    x += gap
+                }
+            }
+            if border > 0 {
+                let label = p.frameLabel
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.monospacedSystemFont(ofSize: max(18, w * 0.022), weight: .bold),
+                    .foregroundColor: bg == .white || p.frameLabel == "正片夹" ? UIColor.black : UIColor(white: 0.9, alpha: 1),
+                ]
+                (label as NSString).draw(at: CGPoint(x: border, y: canvas.height - border - bottomExtra + border * 0.18),
+                                         withAttributes: attrs)
+            }
+            if p.ledStamp {
+                let fmt = DateFormatter()
+                fmt.dateFormat = "'\''yy MM dd"
+                let text = fmt.string(from: Date())
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.monospacedSystemFont(ofSize: max(20, w * 0.03), weight: .bold),
+                    .foregroundColor: UIColor(red: 1, green: 0.45, blue: 0.1, alpha: 0.95),
+                ]
+                let size = (text as NSString).size(withAttributes: attrs)
+                (text as NSString).draw(at: CGPoint(x: canvas.width - border - size.width - w * 0.02,
+                                                    y: canvas.height - border - bottomExtra - size.height - w * 0.02),
+                                        withAttributes: attrs)
+            }
+            if !p.signature.isEmpty {
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.italicSystemFont(ofSize: max(20, w * 0.028)),
+                    .foregroundColor: UIColor.white.withAlphaComponent(0.85),
+                ]
+                let size = (p.signature as NSString).size(withAttributes: attrs)
+                (p.signature as NSString).draw(at: CGPoint(x: border + w * 0.02,
+                                                           y: canvas.height - border - bottomExtra - size.height - w * 0.02),
+                                               withAttributes: attrs)
+            }
+        }
+    }
+}
+
+struct HistogramMini: View {
+    let image: UIImage
+    var body: some View {
+        Canvas { ctx, size in
+            let bins = Self.bins(image)
+            let maxV = max(bins.max() ?? 1, 1)
+            let bw = size.width / CGFloat(bins.count)
+            for (i, v) in bins.enumerated() {
+                let h = max(1, CGFloat(v) / CGFloat(maxV) * size.height)
+                ctx.fill(Path(CGRect(x: CGFloat(i) * bw, y: size.height - h, width: max(1, bw - 0.5), height: h)),
+                         with: .color(Color(hk: 0xFFC72C).opacity(0.9)))
+            }
+        }
+        .frame(width: 132, height: 52)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.62)))
+    }
+    static func bins(_ image: UIImage) -> [Int] {
+        guard let cg = image.cgImage else { return [] }
+        let w = 64, h = 64
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var bins = [Int](repeating: 0, count: 48)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let lum = Int(0.299 * Double(pixels[i]) + 0.587 * Double(pixels[i + 1]) + 0.114 * Double(pixels[i + 2]))
+            bins[min(47, lum * 48 / 256)] += 1
+        }
+        return bins
+    }
+}
+
+struct BlendThumb: View {
+    let asset: PHAsset
+    var onPick: (UIImage) -> Void
+    @State private var thumb: UIImage? = nil
+    var body: some View {
+        Button {
+            let options = PHImageRequestOptions()
+            options.deliveryMode = .highQualityFormat
+            options.isNetworkAccessAllowed = true
+            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 1400, height: 1400),
+                                                  contentMode: .aspectFit, options: options) { image, _ in
+                if let image { DispatchQueue.main.async { onPick(image) } }
+            }
+        } label: {
+            ZStack {
+                Rectangle().fill(Color.white.opacity(0.08))
+                if let thumb {
+                    Image(uiImage: thumb).resizable().aspectRatio(contentMode: .fill)
+                }
+            }
+            .aspectRatio(1, contentMode: .fit).clipped()
+        }
+        .buttonStyle(.plain)
+        .onAppear {
+            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 260, height: 260),
+                                                  contentMode: .aspectFill, options: nil) { image, _ in
+                if let image { DispatchQueue.main.async { thumb = image } }
+            }
+        }
+    }
 }
