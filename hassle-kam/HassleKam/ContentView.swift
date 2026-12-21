@@ -1209,6 +1209,7 @@ struct ContentView: View {
     @AppStorage("hk.heif") private var useHEIFStored = true
     @AppStorage("hk.jpegQuality") private var jpegQualityStored = 0.92
     @AppStorage("xcam.developAnim") private var developAnim = true
+    @AppStorage("xcam.developSpeed") private var developSpeed = 2.2
     @AppStorage("xcam.shutterSound") private var shutterSoundOn = true
     @AppStorage("xcam.shutterStyle") private var shutterStyle = "classic"  // classic/hassel/leica/fuji/kodak/afp/nikon/canon/sony/rollei/off
     @AppStorage("xcam.voiceShutter") private var voiceShutterOn = false  // 语音识别快门：拍照/茄子
@@ -1765,7 +1766,7 @@ struct ContentView: View {
             if showFilterPicker { filterPickerOverlay.transition(.opacity) }
             if showFramePicker { framePickerOverlay.transition(.opacity) }
             if showDevelop, let img = developSnapshot {
-                DevelopingCard(image: img, mode: developMode) { finishDevelop() }
+                DevelopingCard(image: img, mode: developMode, duration: developSpeed) { finishDevelop() }
                     .transition(.opacity)
                     .onTapGesture { finishDevelop() }
             }
@@ -3474,7 +3475,7 @@ struct ContentView: View {
         // 未转时与取景 UI 同样手动旋转（自动横屏关时 controlRotation=0）
         GeometryReader { geo in
             SettingsSheet(palette: palette, mode: xcamMode,
-                          volumeShutter: $volumeShutter, developAnim: $developAnim,
+                          volumeShutter: $volumeShutter, developAnim: $developAnim, developSpeed: $developSpeed,
                           shutterSoundOn: $shutterSoundOn, shutterStyle: $shutterStyle,
                           autoLandscape: $autoLandscape, voiceShutter: $voiceShutterOn,
                           saveOriginal: $saveOriginal, locationOff: $locationOff,
@@ -3646,6 +3647,7 @@ struct SettingsSheet: View {
     var mode: XCamMode = .kodak
     @Binding var volumeShutter: Bool
     @Binding var developAnim: Bool
+    @Binding var developSpeed: Double
     @Binding var shutterSoundOn: Bool
     @Binding var shutterStyle: String
     @Binding var autoLandscape: Bool
@@ -3767,7 +3769,18 @@ struct SettingsSheet: View {
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
                     EngravedToggle(title: "音量键快门", isOn: $volumeShutter, palette: palette)
                     EngravedToggle(title: "显影动画", isOn: $developAnim, palette: palette)
-                    Text("拍完品牌专属显影动画，约 1.4 秒；点画面可跳过，不挡快门。")
+                    HStack(spacing: 8) {
+                        Text("显影速度").font(.system(size: 13)).foregroundColor(palette.bodyText)
+                        Spacer()
+                        ForEach([(3.5, "慢"), (2.2, "标准"), (1.25, "快")], id: \.0) { sec, label in
+                            Button(label) { developSpeed = sec }
+                                .font(.system(size: 12.5, weight: developSpeed == sec ? .bold : .regular))
+                                .padding(.horizontal, 14).padding(.vertical, 6)
+                                .background(Capsule().fill(developSpeed == sec ? palette.accent : Color.black.opacity(0.35)))
+                                .foregroundColor(developSpeed == sec ? Color.black.opacity(0.85) : palette.bodyText)
+                        }
+                    }
+                    Text("拍完品牌专属显影动画；慢 3.5 秒 / 标准 2.2 秒 / 快 1.25 秒，点画面可跳过，不挡快门。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
                     Text("开启后按任意音量键触发拍摄（系统音量条可能短暂出现）。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
@@ -4155,6 +4168,7 @@ struct GallerySheet: View {
 struct DevelopingCard: View {
     let image: UIImage
     let mode: XCamMode
+    var duration: Double = 2.2
     var onFinish: () -> Void = {}
     // 流畅度：TimelineView 按显示刷新率驱动（60/120fps），进度由时间推导，
     // 不再用 30fps Timer 刷 @State；底图/负片开场预渲染一次，逐帧只做图层合成。
@@ -4163,7 +4177,7 @@ struct DevelopingCard: View {
     @State private var negImage: UIImage? = nil
     @State private var finished = false
     private var progress: Double {
-        min(1, max(0, Date().timeIntervalSince(startDate) / 1.25))
+        min(1, max(0, Date().timeIntervalSince(startDate) / max(0.4, duration)))
     }
 
     private var accent: Color { hkPalette(for: mode).accent }

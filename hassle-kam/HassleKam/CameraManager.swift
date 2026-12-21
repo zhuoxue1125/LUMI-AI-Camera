@@ -375,9 +375,9 @@ final class CameraManager: NSObject, ObservableObject {
             // 转 90°；照片/视频连接角直接减 90°。两者净效果一致、不叠加。
             let angle: CGFloat
             if pos == .front {
-                angle = output === videoOutput
-                    ? (360 - baseAngle).truncatingRemainder(dividingBy: 360)
-                    : (360 - baseAngle - 90).truncatingRemainder(dividingBy: 360)
+                // 成片倒置修复：前摄照片/视频用标准镜像角（竖屏 270°），
+                // 不再额外减 90°（此前成片方向错误）。预览仍靠 CI 旋转兜底。
+                angle = (360 - baseAngle).truncatingRemainder(dividingBy: 360)
             } else {
                 angle = baseAngle
             }
