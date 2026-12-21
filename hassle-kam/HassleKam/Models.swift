@@ -384,6 +384,7 @@ extension FilmPreset {
         if has(["绯红", "残阳", "crimson"]) { return "黄昏 · 逆光氛围" }
         if has(["岁月", "漂白", "bleach", "aged", "胶片", "film"]) { return "复古 · 怀旧静物" }
         if has(["aerochrome"]) { return "红外梦境 · 创意实验" }
+        if has(["人像", "portrait"]) { return "人像适用 · 白皙明亮通透（iPhone调校）" }
         if has(["iphone"]) { return "iPhone精选 · Apple Log/直出调校" }
         if has(["理光", "ricoh"]) { return "理光GR风格模拟 · 街头随拍" }
         if has(["松下", "lumix", "v-log"]) { return "松下LUMIX风格模拟 · 视频感" }
@@ -560,6 +561,17 @@ struct FilmPreset: Identifiable, Equatable, Codable {
                    brightness: -0.02, temperature: 6100, tint: -6, vibrance: 0.32, grain: 0.03, vignette: 0.22),
         FilmPreset(id: "iphone_hassel_hncs", name: "★ iPhone·哈苏HNCS", saturation: 1.14, contrast: 1.12,
                    temperature: 6350, vibrance: 0.16, grain: 0.015, vignette: 0.10),
+        // 人像代表作（iPhone 调校：皮肤白皙、明亮通透，参数链近似）
+        FilmPreset(id: "iphone_portrait_portra160", name: "★ 人像·Portra 160 白皙", saturation: 1.04, contrast: 1.06,
+                   brightness: 0.045, temperature: 6850, tint: 7, vibrance: 0.10, fade: 0.02, grain: 0.025, vignette: 0.08),
+        FilmPreset(id: "iphone_portrait_pro400h", name: "★ 人像·富士Pro400H 清透", saturation: 0.98, contrast: 1.02,
+                   brightness: 0.055, temperature: 6550, tint: -4, vibrance: 0.08, fade: 0.035, grain: 0.03, vignette: 0.07),
+        FilmPreset(id: "iphone_portrait_hassel", name: "★ 人像·哈苏人像", saturation: 1.08, contrast: 1.08,
+                   brightness: 0.035, temperature: 6650, tint: 4, vibrance: 0.12, grain: 0.015, vignette: 0.09),
+        FilmPreset(id: "iphone_portrait_leica", name: "★ 人像·徕卡人像", saturation: 1.10, contrast: 1.12,
+                   brightness: 0.03, temperature: 6600, tint: 5, vibrance: 0.14, grain: 0.02, vignette: 0.14),
+        FilmPreset(id: "iphone_portrait_clear", name: "★ 人像·日系通透糖水", saturation: 1.12, contrast: 1.04,
+                   brightness: 0.065, temperature: 6250, tint: -7, vibrance: 0.18, fade: 0.025, grain: 0.015, vignette: 0.06),
     ]
 }
 
