@@ -357,7 +357,10 @@ final class CameraManager: NSObject, ObservableObject {
             }
             // 预览帧率封顶 30fps（降处理负载，照片不受影响）
             let minDur = CMTime(value: 1, timescale: 30)
-            if CMTimeCompare(dev.activeFormat.minFrameDuration, minDur) <= 0 {
+            let formatMinDur = dev.activeFormat.videoSupportedFrameRateRanges
+                .map(\.minFrameDuration)
+                .min { CMTimeCompare($0, $1) < 0 }
+            if let formatMinDur, CMTimeCompare(formatMinDur, minDur) <= 0 {
                 dev.activeVideoMinFrameDuration = minDur
             }
             dev.unlockForConfiguration()
