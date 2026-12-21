@@ -586,12 +586,30 @@ final class CameraManager: NSObject, ObservableObject {
             do {
                 try dev.lockForConfiguration()
                 if manual {
-                    let clampedISO = min(max(isoV, dev.activeFormat.minISO), dev.activeFormat.maxISO)
-                    let minDur = dev.activeFormat.minExposureDuration
-                    let maxDur = dev.activeFormat.maxExposureDuration
-                    var dur = CMTime(seconds: shutter, preferredTimescale: 1_000_000)
-                    if CMTimeCompare(dur, minDur) < 0 { dur = minDur }
-                    if CMTimeCompare(dur, maxDur) > 0 { dur = maxDur }
+                    // 防闪退：custom 不支持/参数非有限/越界时 setExposureModeCustom
+                    // 会抛 NSException 直接崩。逐项防御，不合格退回自动曝光。
+                    guard dev.isExposureModeSupported(.custom),
+                          isoV.isFinite, shutter.isFinite, shutter > 0 else {
+                        if dev.isExposureModeSupported(.continuousAutoExposure) {
+                            dev.exposureMode = .continuousAutoExposure
+                        }
+                        dev.unlockForConfiguration()
+                        return
+                    }
+                    let fmt = dev.activeFormat
+                    let clampedISO = min(max(isoV, fmt.minISO), fmt.maxISO)
+                    var dur = CMTime(seconds: min(max(shutter, 1.0 / 8000), 1.0),
+                                     preferredTimescale: 1_000_000)
+                    if CMTimeCompare(dur, fmt.minExposureDuration) < 0 { dur = fmt.minExposureDuration }
+                    if CMTimeCompare(dur, fmt.maxExposureDuration) > 0 { dur = fmt.maxExposureDuration }
+                    // 曝光时长不得超过当前帧时长上限，否则同样抛异常
+                    let maxFrame = dev.activeVideoMaxFrameDuration
+                    if maxFrame.isValid, maxFrame.seconds > 0,
+                       CMTimeCompare(dur, maxFrame) > 0 { dur = maxFrame }
+                    guard dur.isValid, dur.seconds > 0, clampedISO.isFinite else {
+                        dev.unlockForConfiguration()
+                        return
+                    }
                     dev.setExposureModeCustom(duration: dur, iso: clampedISO, completionHandler: nil)
                 } else {
                     if dev.isExposureModeSupported(.continuousAutoExposure) {

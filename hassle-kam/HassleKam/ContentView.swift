@@ -455,9 +455,16 @@ struct EngravedToggle: View {
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .foregroundColor(isOn ? palette.accent : palette.dimText)
                 ZStack(alignment: isOn ? .trailing : .leading) {
-                    Capsule().fill(Color.black.opacity(0.55))
-                        .overlay(Capsule().stroke(palette.hairline, lineWidth: 1))
-                    Circle().fill(LinearGradient(colors: [Color(hk: 0xE4E5E6), Color(hk: 0x9A9D9F)],
+                    // 开关图标本身颜色区分：开=品牌色填充轨道+亮钮，关=灰轨道+灰钮
+                    Capsule().fill(isOn
+                        ? LinearGradient(colors: [palette.accent, palette.accent.opacity(0.75)],
+                                         startPoint: .top, endPoint: .bottom)
+                        : LinearGradient(colors: [Color(hk: 0x3A3A3C), Color(hk: 0x2A2A2C)],
+                                         startPoint: .top, endPoint: .bottom))
+                        .overlay(Capsule().stroke(isOn ? palette.accent : Color.white.opacity(0.22), lineWidth: 1))
+                    Circle().fill(LinearGradient(colors: isOn
+                                                 ? [Color.white, Color(hk: 0xE8E8E8)]
+                                                 : [Color(hk: 0x8E8E93), Color(hk: 0x636366)],
                                                  startPoint: .top, endPoint: .bottom))
                         .overlay(Circle().stroke(Color.black.opacity(0.5), lineWidth: 0.6))
                         .frame(width: 20, height: 20)
@@ -835,6 +842,19 @@ final class ShutterSound {
     ///        kodak=柯达胶片机 / afp=新闻连拍感 / off=关闭（合成拟真各品牌特征）
     func play(mode: XCamMode, style: String = "classic") {
         guard style != "off" else { return }
+        // v1.4.4：真实相机快门录音（CC0，见 XCamShutterData 来源标注），
+        // 干脆利落咔嚓；解码失败才回退合成/机身原声。
+        if stylePlayers[style] == nil,
+           let data = XCamShutterData.wav(style: style),
+           let player = try? AVAudioPlayer(data: data) {
+            player.prepareToPlay()
+            stylePlayers[style] = player
+        }
+        if let player = stylePlayers[style] {
+            player.currentTime = 0
+            player.play()
+            return
+        }
         if style != "classic" {
             if stylePlayers[style] == nil,
                let player = try? AVAudioPlayer(data: Self.makeStyleWAV(style)) {
@@ -1218,6 +1238,7 @@ struct ContentView: View {
     @State private var intervalSeconds = 5
     @State private var manualFocusOn = false
     @State private var manualFocusValue = 0.5
+    @State private var showManualParams = false
     @State private var deviceOrientation: UIDeviceOrientation = .portrait
     @State private var interfaceIsLandscape = false
     /// 横屏布局：设备横握或界面已横屏都走左取景右控制列
@@ -2031,6 +2052,18 @@ struct ContentView: View {
                 grainCapsule("细颗粒", coarse: false)
                 grainCapsule("粗颗粒 · 更明显", coarse: true)
             }
+            // 胶片强度底下：手动对焦 / 手动参数 两个按钮
+            HStack(spacing: 8) {
+                manualCapsule("手动对焦", icon: "scope", active: manualFocusOn) {
+                    manualFocusOn.toggle()
+                    camera.manualFocus = manualFocusOn ? Float(manualFocusValue) : nil
+                    camera.applyManualFocus()
+                }
+                manualCapsule("手动参数", icon: "slider.horizontal.3", active: showManualParams) {
+                    showManualParams.toggle()
+                }
+            }
+            if showManualParams { manualParamsPanel }
         }
         .padding(.horizontal, 14)
         .padding(.top, 4).padding(.bottom, 2)
@@ -2058,6 +2091,82 @@ struct ContentView: View {
                 .overlay(Capsule().stroke(active ? palette.accent : Color.white.opacity(0.28), lineWidth: 0.8))
         }
         .buttonStyle(.plain)
+    }
+
+    private func manualCapsule(_ label: String, icon: String, active: Bool,
+                               action: @escaping () -> Void) -> some View {
+        Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(.easeInOut(duration: 0.2)) { action() }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 11, weight: .bold))
+                Text(label).font(.system(size: 11.5, weight: .bold))
+            }
+            .foregroundColor(active ? Color.black.opacity(0.85) : palette.bodyText.opacity(0.9))
+            .frame(maxWidth: .infinity).padding(.vertical, 6)
+            .background(Capsule().fill(active
+                ? LinearGradient(colors: [palette.accent, palette.accent.opacity(0.82)],
+                                 startPoint: .top, endPoint: .bottom)
+                : LinearGradient(colors: [Color.black.opacity(0.58), palette.bodyTop.opacity(0.9)],
+                                 startPoint: .top, endPoint: .bottom)))
+            .overlay(Capsule().stroke(active ? palette.accent : Color.white.opacity(0.28), lineWidth: 0.8))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 手动参数面板：曝光时间 / ISO / EV 边看取景边调，含恢复自动
+    private var manualParamsPanel: some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 8) {
+                Text(camera.manualExposure ? "手动曝光中" : "自动曝光")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(camera.manualExposure ? palette.accent : palette.dimText)
+                Spacer()
+                Button {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    camera.manualExposure = false
+                    camera.evBias = 0
+                    camera.applyExposure()
+                    settings.evBias = 0
+                    settings.save(for: xcamMode)
+                } label: {
+                    Text("恢复自动")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(palette.bodyText)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Capsule().fill(Color.black.opacity(0.45)))
+                        .overlay(Capsule().stroke(palette.hairline, lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+            }
+            EngravedSlider(title: "快门",
+                           value: Binding(get: { min(max(log2(max(camera.shutterSeconds, 0.0001)), -13), 0) },
+                                          set: { camera.shutterSeconds = pow(2.0, $0); camera.manualExposure = true; camera.applyExposure() }),
+                           range: -13...0,
+                           valueText: shutterText(camera.shutterSeconds),
+                           palette: palette) { camera.applyExposure() }
+            EngravedSlider(title: "ISO",
+                           value: Binding(get: { min(max(log2(max(Double(camera.iso), 1)), log2(50.0)), log2(6400.0)) },
+                                          set: { camera.iso = Float(pow(2.0, $0)); camera.manualExposure = true; camera.applyExposure() }),
+                           range: log2(50.0)...log2(6400.0),
+                           valueText: "\(Int(camera.iso))",
+                           palette: palette) { camera.applyExposure() }
+            EngravedSlider(title: "曝光补偿 EV",
+                           value: Binding(get: { Double(camera.evBias) },
+                                          set: { camera.evBias = Float($0) }),
+                           range: -3...3,
+                           valueText: String(format: "%+.1f", Double(camera.evBias)),
+                           palette: palette) {
+                if camera.manualExposure { camera.manualExposure = false }
+                camera.applyExposure()
+                settings.evBias = Double(camera.evBias)
+                settings.save(for: xcamMode)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.5)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.accent.opacity(0.45), lineWidth: 0.9))
     }
 
     private var paramBar: some View {
@@ -2994,15 +3103,15 @@ struct ContentView: View {
                     ), palette: palette)
                     Group {
                         EngravedSlider(title: "ISO",
-                                       value: Binding(get: { log2(max(Double(camera.iso), 1)) },
+                                       value: Binding(get: { min(max(log2(max(Double(camera.iso), 1)), log2(50.0)), log2(6400.0)) },
                                                       set: { camera.iso = Float(pow(2.0, $0)) }),
-                                       range: log2(50)...log2(6400),
+                                       range: log2(50.0)...log2(6400.0),
                                        valueText: "\(Int(camera.iso))",
                                        palette: palette) { camera.applyExposure() }
                         EngravedSlider(title: "快门",
-                                       value: Binding(get: { log2(max(camera.shutterSeconds, 0.0001)) },
+                                       value: Binding(get: { min(max(log2(max(camera.shutterSeconds, 0.0001)), -13), 0) },
                                                       set: { camera.shutterSeconds = pow(2.0, $0) }),
-                                       range: -13...1,
+                                       range: -13...0,
                                        valueText: shutterText(camera.shutterSeconds),
                                        palette: palette) { camera.applyExposure() }
                     }
@@ -3505,10 +3614,10 @@ struct SettingsSheet: View {
                         HStack {
                             EngravedLabel(text: "X CAMERA", size: 12, color: palette.bodyText, tracking: 3)
                             Spacer()
-                            Text("1.4.3").font(.system(size: 13, weight: .bold, design: .monospaced))
+                            Text("1.4.4").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("X相机 v1.4.3：焦段刻度尺固定高度不再撑成大黑块、刻度随焦段变长变亮、真实快门咔嚓声（帘幕两声宽带噪声，十种品牌）、设置界面随横屏转动。柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("X相机 v1.4.4：开关图标颜色区分开/关、手动曝光闪退修复、胶片强度下手动对焦与手动参数按钮（快门/ISO/EV 边看边调）、快门声换真实相机录音（CC0 素材，干脆咔嚓）。柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
