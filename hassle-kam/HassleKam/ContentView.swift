@@ -2642,17 +2642,54 @@ struct ContentView: View {
         }
     }
 
-    /// 预览左右滑动切换本模式系列滤镜（含机身内置为首项）。
+    /// 预览左右滑动循环全部滤镜：机身内置 + 当前机身全部系列滤镜
+    /// （含全部 bin LUT）+ 自定义滤镜 + 本地导入 LUT，实时预览并显示名称。
     private func cycleFilter(_ direction: Int) {
-        let presets = xcamMode.seriesPresets
-        guard !presets.isEmpty else { return }
-        if let idx = presets.firstIndex(where: { $0.id == settings.presetId }) {
-            let next = (idx + direction + presets.count) % presets.count
-            selectPreset(presets[next])
-        } else {
-            selectPreset(direction > 0 ? presets[0] : presets[presets.count - 1])
+        var keys: [String] = []
+        if xcamMode.builtinLUT != nil { keys.append("builtin:\(xcamMode.rawValue)") }
+        keys += xcamMode.seriesPresets.map { "preset:\($0.id)" }
+        // 系列之外的同组 bin LUT（兜底，确保当前机身全部可达）
+        let seriesBins = Set(xcamMode.seriesPresets.compactMap { $0.binLUTId })
+        keys += BinLUTs.all.filter { $0.group == xcamMode.name && !seriesBins.contains($0.id) }
+            .map { "bin:\($0.id)" }
+        keys += customPresets.map { "preset:\($0.id)" }
+        keys += luts.map { "imported:\($0.id)" }
+        guard !keys.isEmpty else { return }
+        // 当前选择在循环表中的位置
+        var currentKey: String? = nil
+        if settings.lutChoice.hasPrefix("builtin:") || settings.lutChoice.hasPrefix("imported:") {
+            currentKey = settings.lutChoice
+        } else if settings.lutChoice.hasPrefix("bin:") {
+            let binId = String(settings.lutChoice.dropFirst("bin:".count))
+            if let p = xcamMode.seriesPresets.first(where: { $0.binLUTId == binId }) {
+                currentKey = "preset:\(p.id)"
+            } else {
+                currentKey = settings.lutChoice
+            }
+        } else if !settings.presetId.isEmpty {
+            currentKey = "preset:\(settings.presetId)"
         }
-        camera.statusText = "滤镜：\(currentPresetName)"
+        let idx = currentKey.flatMap { keys.firstIndex(of: $0) }
+        let next = idx.map { ($0 + direction + keys.count) % keys.count }
+            ?? (direction > 0 ? 0 : keys.count - 1)
+        let key = keys[next]
+        if key.hasPrefix("builtin:"),
+           let m = XCamMode(rawValue: String(key.dropFirst("builtin:".count))) {
+            selectBuiltinLUT(m)
+        } else if key.hasPrefix("imported:") {
+            let id = String(key.dropFirst("imported:".count))
+            if let lut = luts.first(where: { $0.id == id }) { selectLUT(lut) }
+        } else if key.hasPrefix("bin:") {
+            let id = String(key.dropFirst("bin:".count))
+            if let entry = BinLUTs.entry(id) { selectBinLUT(entry) }
+        } else if key.hasPrefix("preset:") {
+            let id = String(key.dropFirst("preset:".count))
+            if let p = xcamMode.seriesPresets.first(where: { $0.id == id })
+                ?? customPresets.first(where: { $0.id == id }) {
+                selectPreset(p)
+            }
+        }
+        camera.statusText = "滤镜 \(next + 1)/\(keys.count)：\(currentPresetName)"
     }
 
     // Viewfinder: bezel, preview, overlays.
