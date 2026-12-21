@@ -180,7 +180,6 @@ struct SkinIcon: View {
     let mode: XCamMode
     var size: CGFloat = 44
     var body: some View {
-        GeometryReader { geo in
         ZStack {
             switch mode {
             case .kodak:
@@ -243,7 +242,6 @@ struct EngravedLabel: View {
 struct LeatherView: View {
     let palette: HKPalette
     var body: some View {
-        GeometryReader { geo in
         ZStack {
             LinearGradient(colors: [palette.bodyTop, palette.bodyBottom],
                            startPoint: .top, endPoint: .bottom)
@@ -277,7 +275,6 @@ struct LeatherView: View {
 struct MetalPlateView: View {
     let palette: HKPalette
     var body: some View {
-        GeometryReader { geo in
         ZStack {
             LinearGradient(colors: [palette.plateTop, palette.plateMid, palette.plateBottom],
                            startPoint: .top, endPoint: .bottom)
@@ -307,7 +304,6 @@ struct ScrewView: View {
     var size: CGFloat = 9
     var angle: Double = 35
     var body: some View {
-        GeometryReader { geo in
         ZStack {
             Circle().fill(LinearGradient(colors: [Color(hk: 0xC9CBCD), Color(hk: 0x6E7174)],
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -538,7 +534,6 @@ struct ShutterButton: View {
     @State private var bursting = false
 
     var body: some View {
-        GeometryReader { geo in
         ZStack {
             Circle().fill(LinearGradient(colors: [Color(hk: 0x2C2D2F), Color(hk: 0x0E0F10)],
                                          startPoint: .top, endPoint: .bottom))
@@ -877,7 +872,6 @@ struct SplashView: View {
     @State private var lineWidth: CGFloat = 0
     @State private var subOpacity: Double = 0
     var body: some View {
-        GeometryReader { geo in
         ZStack {
             Color.black.ignoresSafeArea()
             VStack(spacing: 18) {
@@ -2662,7 +2656,6 @@ struct SettingsSheet: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
         ZStack {
             LeatherView(palette: palette).ignoresSafeArea()
             ScrollView(showsIndicators: false) {
@@ -3021,7 +3014,6 @@ struct GallerySheet: View {
                            GridItem(.flexible(), spacing: 3)]
 
     var body: some View {
-        GeometryReader { geo in
         ZStack {
             Color.black.ignoresSafeArea()
             if let asset = selected {
