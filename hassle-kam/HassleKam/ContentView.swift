@@ -1712,21 +1712,22 @@ struct ContentView: View {
     // MARK: - 安卓式取景 UI（顶部胶囊 / 品牌刻字 / 模式胶囊+焦段 / 强度颗粒 / 参数条 / 快门区）
 
     private func topChip(_ label: String, systemImage: String? = nil,
-                         active: Bool = false, action: @escaping () -> Void) -> some View {
+                         active: Bool = false, large: Bool = false,
+                         action: @escaping () -> Void) -> some View {
         Button {
             UISelectionFeedbackGenerator().selectionChanged()
             action()
         } label: {
             HStack(spacing: 3) {
                 if let systemImage {
-                    Image(systemName: systemImage).font(.system(size: 13, weight: .semibold))
+                    Image(systemName: systemImage).font(.system(size: large ? 16 : 11, weight: .semibold))
                 }
                 if !label.isEmpty {
-                    Text(label).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(label).font(.system(size: 11, weight: .semibold)).lineLimit(1)
                 }
             }
             .foregroundColor(active ? Color.black.opacity(0.85) : .white)
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            .padding(.horizontal, large ? 14 : 10).padding(.vertical, large ? 10 : 6)
             .background(Capsule().fill(active
                 ? LinearGradient(colors: [palette.accent, palette.accent.opacity(0.82)],
                                  startPoint: .top, endPoint: .bottom)
@@ -1740,7 +1741,7 @@ struct ContentView: View {
 
     private var topCapsuleBar: some View {
         HStack(spacing: 6) {
-            topChip("", systemImage: "chevron.left") {
+            topChip("", systemImage: "chevron.left", large: true) {
                 level.stop()
                 withAnimation(.easeInOut(duration: 0.35)) { phase = .picker }
             }
@@ -1756,7 +1757,7 @@ struct ContentView: View {
             }
             topChip(xcamMode.textureChip) { showFilterPicker = true }
             Spacer(minLength: 0)
-            topChip("", systemImage: "square.grid.3x3", active: gridMode != 0) {
+            topChip("", systemImage: "square.grid.3x3", active: gridMode != 0, large: true) {
                 gridMode = (gridMode + 1) % 3
             }
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
