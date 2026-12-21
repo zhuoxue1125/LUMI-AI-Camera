@@ -2896,22 +2896,22 @@ struct ContentView: View {
                     Text("双重曝光 · 第 \(camera.doubleExpStage) 次，再按快门叠加")
                         .font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
                 }
-                if shootMode == .halfFrame {
-                    VStack {
-                        Spacer()
-                        Text(camera.halfFrameStage == 0 ? "半格组 · 拍第一张" : "半格组 · 第一张已暂存，拍第二张合成")
-                            .font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(Capsule().fill(Color.black.opacity(0.55)))
-                        Spacer().frame(height: 90)
-                    }
-                    Rectangle().fill(Color.white.opacity(0.5)).frame(width: 1.5)
-                }
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.55)))
                 .offset(y: h / 2 - 44)
             }
 
+            if shootMode == .halfFrame {
+                Rectangle().fill(Color.white.opacity(0.5)).frame(width: 1.5)
+                VStack {
+                    Spacer()
+                    Text(camera.halfFrameStage == 0 ? "半格组 · 拍第一张" : "半格组 · 第一张已暂存，拍第二张合成")
+                        .font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(Color.black.opacity(0.55)))
+                    Spacer().frame(height: 90)
+                }
+            }
             if Date() < zoomHUDUntil {
                 Text(String(format: "%.1f×", Double(camera.zoomFactor)))
                     .font(.system(size: 15, weight: .bold, design: .monospaced))
