@@ -1624,8 +1624,11 @@ struct DarkroomView: View {
     @State private var pickerSecond = false
     @State private var filmId = "portra400"
     @State private var paperId = "kodak_paper"
-    @State private var cyan = 0.0, magenta = 0.0, yellow = 0.0
-    @State private var exposure = 0.0, contrast = 1.0
+    @State private var cyan = 0.0
+    @State private var magenta = 0.0
+    @State private var yellow = 0.0
+    @State private var exposure = 0.0
+    @State private var contrast = 1.0
     @State private var edgeFormat = "135"
     @State private var preview: UIImage? = nil
     @State private var status = "导入一张照片开始冲洗（原图不动，另存成片）"
