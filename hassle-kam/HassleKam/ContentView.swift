@@ -2952,6 +2952,17 @@ struct SettingsSheet: View {
             iconMessage = "此设备不支持切换应用图标。"
             return
         }
+        if UIApplication.shared.alternateIconName == opt.iconName {
+            iconMessage = "已是「\(opt.label)」图标。"
+            return
+        }
+        // 预检图标文件确实打包在 App 内，缺失时提示而非让系统崩溃
+        if let name = opt.iconName,
+           Bundle.main.path(forResource: "\(name)@3x", ofType: "png") == nil,
+           Bundle.main.path(forResource: name, ofType: "png") == nil {
+            iconMessage = "图标文件未打包，无法切换（签名包问题）。"
+            return
+        }
         UIApplication.shared.setAlternateIconName(opt.iconName) { error in
             DispatchQueue.main.async {
                 if let error {

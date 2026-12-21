@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # X相机图标生成（纯 Python 绘制，无第三方素材）
-# 产出：主图标 icon-1024.png（四色 X）+ 备选 AppIcon-Moss/Orange/Noel (@2x 180, @3x 270)
+# 产出：主图标 icon-1024.png（四色 X）+ 备选 AppIcon-Moss/Orange/Noel (@2x 120, @3x 180，60pt 标准尺寸；此前 180/270 尺寸不符导致切换闪退)
 # 文件名沿用 HassleKam 工程的备选图标槽位，内容换成哈苏苔绿/柯达黄/法新社蓝。
 import zlib, struct, math, os
 
@@ -78,7 +78,7 @@ for name, body, top, x_colors, dot in VARIANTS:
         write_png(os.path.join(BASE, 'HassleKam/Assets.xcassets/AppIcon.appiconset/icon-1024.png'),
                   1024, render(1024, body, top, x_colors, dot))
     else:
-        for scale, size in ((2, 180), (3, 270)):
+        for scale, size in ((2, 120), (3, 180)):
             write_png(os.path.join(BASE, f'HassleKam/Icons/{name}@{scale}x.png'),
                       size, render(size, body, top, x_colors, dot))
 print('all icons done')

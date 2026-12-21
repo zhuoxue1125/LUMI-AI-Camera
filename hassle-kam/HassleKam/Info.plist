@@ -34,11 +34,20 @@
 		<key>CFBundleAlternateIcons</key>
 		<dict>
 			<key>AppIcon-Moss</key>
-			<dict><key>CFBundleIconFiles</key><array><string>AppIcon-Moss</string></array></dict>
+			<dict>
+				<key>CFBundleIconName</key><string>AppIcon-Moss</string>
+				<key>CFBundleIconFiles</key><array><string>AppIcon-Moss</string></array>
+			</dict>
 			<key>AppIcon-Orange</key>
-			<dict><key>CFBundleIconFiles</key><array><string>AppIcon-Orange</string></array></dict>
+			<dict>
+				<key>CFBundleIconName</key><string>AppIcon-Orange</string>
+				<key>CFBundleIconFiles</key><array><string>AppIcon-Orange</string></array>
+			</dict>
 			<key>AppIcon-Noel</key>
-			<dict><key>CFBundleIconFiles</key><array><string>AppIcon-Noel</string></array></dict>
+			<dict>
+				<key>CFBundleIconName</key><string>AppIcon-Noel</string>
+				<key>CFBundleIconFiles</key><array><string>AppIcon-Noel</string></array>
+			</dict>
 		</dict>
 	</dict>
 </dict>
