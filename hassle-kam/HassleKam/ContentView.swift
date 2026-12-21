@@ -2411,6 +2411,7 @@ struct ContentView: View {
                     .buttonStyle(.plain)
                 }
                 .padding(.bottom, 8)
+                ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     LazyVStack(spacing: 7) {
                         ForEach(frameStyles, id: \.self) { f in
@@ -2553,6 +2554,26 @@ struct ContentView: View {
         .padding(.top, 10).padding(.bottom, 2)
     }
 
+    /// 滤镜框打开时要定位到的当前滤镜行 id（与各行 .id 对应，优先级同选中判定）
+    private var currentFilterRowId: String? {
+        if logOn { return nil }
+        if let p = xcamMode.seriesPresets.first(where: {
+            settings.presetId == $0.id
+                && (settings.lutChoice == "none"
+                    || ($0.binLUTId != nil && settings.lutChoice == "bin:\($0.binLUTId!)"))
+        }) { return "preset:\(p.id)" }
+        if settings.lutChoice.hasPrefix("builtin:") { return settings.lutChoice }
+        if settings.lutChoice.hasPrefix("imported:") { return settings.lutChoice }
+        if settings.lutChoice.hasPrefix("bin:") { return settings.lutChoice }
+        if settings.lutChoice == "none", !settings.presetId.isEmpty {
+            if customPresets.contains(where: { $0.id == settings.presetId }) {
+                return "custom:\(settings.presetId)"
+            }
+            return "generic:\(settings.presetId)"
+        }
+        return nil
+    }
+
     private var filterPickerOverlay: some View {
         ZStack {
             Color.black.opacity(0.62).ignoresSafeArea()
@@ -2580,6 +2601,7 @@ struct ContentView: View {
                                     || (preset.binLUTId != nil
                                         && settings.lutChoice == "bin:\(preset.binLUTId!)"))
                             filterRow(preset.name, note: preset.sceneNote, selected: selected) { selectPreset(preset) }
+                                .id("preset:\(preset.id)")
                         }
                         filterSectionTitle("机身内置")
                         ForEach(bodies, id: \.self) { mode in
@@ -2587,6 +2609,7 @@ struct ContentView: View {
                                       selected: !logOn && settings.lutChoice == "builtin:\(mode.rawValue)") {
                                 selectBuiltinLUT(mode)
                             }
+                            .id("builtin:\(mode.rawValue)")
                         }
                         if !customPresets.isEmpty {
                             filterSectionTitle("自定义滤镜")
@@ -2596,6 +2619,7 @@ struct ContentView: View {
                                               && settings.presetId == preset.id) {
                                     selectPreset(preset)
                                 }
+                                .id("custom:\(preset.id)")
                                 .contextMenu {
                                     Button(role: .destructive) { deleteCustomPreset(preset) } label: {
                                         Label("删除自定义滤镜", systemImage: "trash")
@@ -2610,6 +2634,7 @@ struct ContentView: View {
                                           && settings.presetId == preset.id) {
                                 selectPreset(preset)
                             }
+                            .id("generic:\(preset.id)")
                         }
                         filterSectionTitle("全部 LUT（80 条）")
                         ForEach(BinLUTs.all) { entry in
@@ -2619,6 +2644,7 @@ struct ContentView: View {
                                           && settings.presetId.isEmpty) {
                                 selectBinLUT(entry)
                             }
+                            .id("bin:\(entry.id)")
                         }
                         if !luts.isEmpty {
                             filterSectionTitle("导入的 LUT")
@@ -2627,6 +2653,7 @@ struct ContentView: View {
                                           selected: !logOn && settings.lutChoice == "imported:\(lut.id)") {
                                     selectLUT(lut)
                                 }
+                                .id("imported:\(lut.id)")
                             }
                         }
                         filterRow("＋ 导入 .cube / .bin LUT", selected: false) { importingLUT = true }
@@ -2634,6 +2661,15 @@ struct ContentView: View {
                     .padding(.bottom, 6)
                 }
                 .frame(maxHeight: 540)
+                .onAppear {
+                    // 打开即定位到当前选择的滤镜（LazyVStack 远处行需等布局，补滚一次）
+                    guard let target = currentFilterRowId else { return }
+                    DispatchQueue.main.async { proxy.scrollTo(target, anchor: .center) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        proxy.scrollTo(target, anchor: .center)
+                    }
+                }
+                }
             }
             .padding(18)
             .background(RoundedRectangle(cornerRadius: 24).fill(Color(hk: 0x17181C)))
