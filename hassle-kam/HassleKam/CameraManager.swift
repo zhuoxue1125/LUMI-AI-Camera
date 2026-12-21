@@ -73,6 +73,7 @@ final class CameraManager: NSObject, ObservableObject {
     var modeName = ""
     var aspect: AspectMode = .xpan { didSet { syncPreviewConfig() } }
     var frameStyle: FrameStyle = .classic
+    var livePhotoEnabled = false   // Live 图开关：普通/快速拍摄时静态图+3秒视频配对存相册
     var mode: ShootMode = .normal
     var showPeaking = false { didSet { syncPreviewConfig() } }
     var showZebra = false { didSet { syncPreviewConfig() } }
@@ -724,6 +725,10 @@ final class CameraManager: NSObject, ObservableObject {
             statusText = "正在处理上一张…"
             return
         }
+        if livePhotoEnabled, mode == .normal || mode == .fast {
+            captureLive()
+            return
+        }
         switch mode {
         case .normal:
             captureSingle(quality: .quality, applyFrame: true, aspectOverride: nil,
@@ -1083,7 +1088,7 @@ final class CameraManager: NSObject, ObservableObject {
     // MARK: Live Art（照片 + 3 秒视频，content identifier 配对）
 
     private func captureLive() {
-        guard !movieOutput.isRecording else { statusText = "Live Art 录制中…"; return }
+        guard !movieOutput.isRecording else { statusText = "Live 图录制中…"; return }
         beginBusy()
         let assetID = UUID().uuidString
         liveAssetID = assetID
@@ -1092,7 +1097,7 @@ final class CameraManager: NSObject, ObservableObject {
         liveMovieURL = nil
         liveMovieFailed = false
         livePhotoFinished = false
-        statusText = "Live Art 录制中…"
+        statusText = "Live 图录制中…"
 
         // 视频侧 content identifier 元数据（与照片 MakerApple 17 配对）
         let idItem = AVMutableMetadataItem()
@@ -1156,12 +1161,12 @@ final class CameraManager: NSObject, ObservableObject {
 
         guard let photoData, let ci = ciImage(from: photoData) else {
             if let movieURL {
-                saveVideoFile(movieURL, message: "Live Art 照片失败，仅保存视频") { [weak self] in
+                saveVideoFile(movieURL, message: "Live 图照片失败，仅保存视频") { [weak self] in
                     try? FileManager.default.removeItem(at: movieURL)
                     self?.endBusy()
                 }
             } else {
-                statusText = "Live Art 拍摄失败"
+                statusText = "Live 图拍摄失败"
                 endBusy()
             }
             return
@@ -1181,7 +1186,7 @@ final class CameraManager: NSObject, ObservableObject {
                                       grain: grain, postAdjust: postAdjust)
             guard let cg = ImagePipeline.context.createCGImage(img, from: img.extent) else {
                 Task { @MainActor in
-                    self?.statusText = "Live Art 处理失败"
+                    self?.statusText = "Live 图处理失败"
                     if let movieURL { try? FileManager.default.removeItem(at: movieURL) }
                     self?.endBusy()
                 }
@@ -1213,7 +1218,7 @@ final class CameraManager: NSObject, ObservableObject {
                     }
                 } else {
                     self.saveAssets([[ (.photo, final) ]], thumbnail: thumb,
-                                    message: "Live Art 视频失败，仅保存照片") { [weak self] in
+                                    message: "Live 图视频失败，仅保存照片") { [weak self] in
                         self?.endBusy()
                     }
                 }

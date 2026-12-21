@@ -1278,7 +1278,8 @@ struct ContentView: View {
     @AppStorage("xcam.shutterStyle") private var shutterStyle = "classic"  // classic/hassel/leica/fuji/kodak/afp/nikon/canon/sony/rollei/off
     @AppStorage("xcam.voiceShutter") private var voiceShutterOn = false  // 语音识别快门：拍照/茄子
     @AppStorage("xcam.autoLandscape") private var autoLandscape = true  // 关：界面不随握持旋转（躺床上用）
-    @AppStorage("xcam.saveOriginal") private var saveOriginal = false  // 成片外同时保存原图
+    @AppStorage("xcam.saveOriginal") private var saveOriginal = false
+    @AppStorage("xcam.livePhoto") private var livePhotoOn = false  // Live 图开关  // 成片外同时保存原图
     @AppStorage("xcam.locationOff") private var locationOff = false  // 关闭地理位置总开关
     @AppStorage("xcam.portraitBlur") private var portraitBlurStored = false
     @State private var developProgress: Double = 1
@@ -1525,6 +1526,7 @@ struct ContentView: View {
         camera.evBias = Float(settings.evBias)
         camera.grainAmount = settings.grainOn ? settings.grainAmount : 0
         camera.modeName = xcamMode.name
+        camera.livePhotoEnabled = livePhotoOn
         if !logOn {
             if settings.lutChoice.hasPrefix("builtin:"),
                let m = XCamMode(rawValue: String(settings.lutChoice.dropFirst("builtin:".count))),
@@ -1915,6 +1917,11 @@ struct ContentView: View {
                 camera.useHEIF = useHEIFStored
             }
             topChip(hdrOn ? "HDR开" : "HDR自动", active: hdrOn) { hdrOn.toggle() }
+            topChip(livePhotoOn ? "LIVE开" : "LIVE", active: livePhotoOn) {
+                livePhotoOn.toggle()
+                camera.livePhotoEnabled = livePhotoOn
+                camera.statusText = livePhotoOn ? "Live 图开：静态图 + 3 秒视频" : "Live 图关"
+            }
             topChip("夜景", active: shootMode == .night) {
                 setMode(shootMode == .night ? .normal : .night)
             }
@@ -4311,6 +4318,7 @@ struct SettingsSheet: View {
                     Text("开启后按任意音量键触发拍摄（系统音量条可能短暂出现）。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
                     EngravedToggle(title: "保存原图", isOn: $saveOriginal, palette: palette)
+                    EngravedToggle(title: "Live 图（实况照片）", isOn: $livePhotoOn, palette: palette)
                     Text("开启后每张成片之外，同时保存一张未加滤镜、未加边框的原图。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
                     EngravedToggle(title: "关闭地理位置", isOn: Binding(
