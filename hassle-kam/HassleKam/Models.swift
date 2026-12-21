@@ -766,6 +766,40 @@ struct FrameTextSettings: Codable, Equatable {
     var showISO: Bool = true
     var showShutter: Bool = true
     var showDate: Bool = true
+    /// 拍摄者署名（写入 EXIF Artist，边框可显示）
+    var photographerName: String = ""
+    /// 版权文字（写入 EXIF Copyright，如 © 2026 Zhao）
+    var copyrightText: String = ""
+    var showPhotographer: Bool = true
+    /// 边框显示地点（反向地理编码地名）
+    var showLocation: Bool = true
+    /// 获取 GPS 并写入照片 EXIF
+    var locationEnabled: Bool = true
+
+    enum CodingKeys: String, CodingKey {
+        case fontChoice, brandText, subText, showAspect, showPreset, showFocal
+        case showISO, showShutter, showDate, photographerName, copyrightText
+        case showPhotographer, showLocation, locationEnabled
+    }
+    init() {}
+    init(fontChoice: String) { self.fontChoice = fontChoice }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fontChoice = try c.decodeIfPresent(String.self, forKey: .fontChoice) ?? "default"
+        brandText = try c.decodeIfPresent(String.self, forKey: .brandText) ?? ""
+        subText = try c.decodeIfPresent(String.self, forKey: .subText) ?? ""
+        showAspect = try c.decodeIfPresent(Bool.self, forKey: .showAspect) ?? true
+        showPreset = try c.decodeIfPresent(Bool.self, forKey: .showPreset) ?? true
+        showFocal = try c.decodeIfPresent(Bool.self, forKey: .showFocal) ?? true
+        showISO = try c.decodeIfPresent(Bool.self, forKey: .showISO) ?? true
+        showShutter = try c.decodeIfPresent(Bool.self, forKey: .showShutter) ?? true
+        showDate = try c.decodeIfPresent(Bool.self, forKey: .showDate) ?? true
+        photographerName = try c.decodeIfPresent(String.self, forKey: .photographerName) ?? ""
+        copyrightText = try c.decodeIfPresent(String.self, forKey: .copyrightText) ?? ""
+        showPhotographer = try c.decodeIfPresent(Bool.self, forKey: .showPhotographer) ?? true
+        showLocation = try c.decodeIfPresent(Bool.self, forKey: .showLocation) ?? true
+        locationEnabled = try c.decodeIfPresent(Bool.self, forKey: .locationEnabled) ?? true
+    }
 
     static let storageKey = "xcam.frameText"
     static func load() -> FrameTextSettings {
@@ -810,6 +844,7 @@ enum FrameRenderer {
     static func render(photo: UIImage, style: FrameStyle, aspectLabel: String,
                        presetName: String, iso: Float, shutter: Double, focal: String,
                        modeName: String = "",
+                       locationText: String = "",
                        text: FrameTextSettings = FrameTextSettings.load()) -> UIImage {
         guard style != .none, photo.size.width > 0, photo.size.height > 0 else { return photo }
         let w = photo.size.width
@@ -820,6 +855,12 @@ enum FrameRenderer {
         if text.showFocal, !focal.isEmpty { paramParts.append(focal) }
         if text.showISO { paramParts.append("ISO \(Int(iso))") }
         if text.showShutter { paramParts.append(shutterText) }
+        // 地点 + 拍摄者署名拼到信息行尾（各边框统一生效）
+        if text.showLocation, !locationText.isEmpty { paramParts.append(locationText) }
+        let photographer = text.photographerName.trimmingCharacters(in: .whitespaces)
+        if text.showPhotographer, !photographer.isEmpty {
+            paramParts.append("© \(photographer)")
+        }
         let params = paramParts.joined(separator: "  ")
         let aspectText = text.showAspect ? aspectLabel : ""
         let brandOverride = text.brandText.trimmingCharacters(in: .whitespaces)

@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreLocation
 import Combine
 import CoreImage
 import ImageIO
@@ -67,7 +68,50 @@ final class CameraManager: NSObject, ObservableObject {
     /// 人像虚化（Vision 人物分割，成片时应用）
     var portraitBlur = false
     /// 边框文字自定义（字体/文字/信息项开关）
-    var frameText: FrameTextSettings = FrameTextSettings.load()
+    var frameText: FrameTextSettings = FrameTextSettings.load() {
+        didSet { updateLocationTracking() }
+    }
+    // 地理位置：GPS 写 EXIF + 反向地理编码地名供边框显示
+    private let locationManager = CLLocationManager()
+    private(set) var lastLocation: CLLocation? = nil
+    private(set) var placeName: String = ""
+    private var lastGeocodeAt: Date = .distantPast
+    private var locationDelegate: LocationDelegate? = nil
+
+    func updateLocationTracking() {
+        if locationDelegate == nil {
+            let d = LocationDelegate { [weak self] loc in self?.handleLocation(loc) }
+            locationDelegate = d
+            locationManager.delegate = d
+            locationManager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+        }
+        if frameText.locationEnabled {
+            locationManager.requestWhenInUseAuthorization()
+            locationManager.startUpdatingLocation()
+        } else {
+            locationManager.stopUpdatingLocation()
+        }
+    }
+    private func handleLocation(_ loc: CLLocation) {
+        lastLocation = loc
+        guard Date().timeIntervalSince(lastGeocodeAt) > 60 else { return }
+        lastGeocodeAt = Date()
+        CLGeocoder().reverseGeocodeLocation(loc) { [weak self] placemarks, _ in
+            guard let pm = placemarks?.first else { return }
+            let parts = [pm.locality, pm.subLocality, pm.name]
+                .compactMap { $0 }.filter { !$0.isEmpty }
+            var seen = Set<String>()
+            let uniq = parts.filter { seen.insert($0).inserted }
+            DispatchQueue.main.async { self?.placeName = uniq.joined(separator: " · ") }
+        }
+    }
+    var locationTextForFrame: String {
+        if !placeName.isEmpty { return placeName }
+        if let loc = lastLocation {
+            return String(format: "%.4f, %.4f", loc.coordinate.latitude, loc.coordinate.longitude)
+        }
+        return ""
+    }
     /// 当前设备方向（横屏取景：连接旋转角/画幅/对焦坐标随之切换）
     private(set) var deviceOrientation: UIDeviceOrientation = .portrait
     var isLandscape: Bool { deviceOrientation.isLandscape }
@@ -136,6 +180,7 @@ final class CameraManager: NSObject, ObservableObject {
     // MARK: - 启动 / 配置
 
     func start() {
+        updateLocationTracking()
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             authorized = true
@@ -888,6 +933,9 @@ final class CameraManager: NSObject, ObservableObject {
         let preset = preset, lut = lut, intensity = lutIntensity, ratio = effectiveRatio
         let grain = grainAmount, postAdjust = postAdjustLUT
         let frameStyle = frameStyle, modeName = modeName, frameText = frameText
+        let gpsLocation = frameText.locationEnabled ? lastLocation : nil
+        let artistName = frameText.photographerName, copyrightText = frameText.copyrightText
+        let locationText = locationTextForFrame
         let aspectLabel = aspect.rawValue, isoV = iso, shutter = shutterSeconds, focal = lensLabel
         let quality = jpegQuality
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -907,12 +955,14 @@ final class CameraManager: NSObject, ObservableObject {
                 ui = FrameRenderer.render(photo: ui, style: frameStyle, aspectLabel: aspectLabel,
                                           presetName: lut?.name ?? preset.name,
                                           iso: isoV, shutter: shutter, focal: focal,
-                                          modeName: modeName, text: frameText)
+                                          modeName: modeName, locationText: locationText, text: frameText)
             }
             let jpeg = ui.jpegData(compressionQuality: quality) ?? Data()
             let final = Self.embedMetadata(data: jpeg, sourceMetadata: metadata,
                                            makerAppleID: assetID,
-                                           pixelSize: CGSize(width: ui.size.width * ui.scale, height: ui.size.height * ui.scale)) ?? jpeg
+                                           pixelSize: CGSize(width: ui.size.width * ui.scale, height: ui.size.height * ui.scale),
+                                           location: gpsLocation, artist: artistName,
+                                           copyright: copyrightText) ?? jpeg
             let thumb = Self.makeThumbnail(ui)
             Task { @MainActor in
                 guard let self else { return }
@@ -946,6 +996,9 @@ final class CameraManager: NSObject, ObservableObject {
         let aspect = aspectOverride ?? aspect
         let frameStyle = frameStyle
         let frameText = frameText
+        let gpsLocation = frameText.locationEnabled ? lastLocation : nil
+        let artistName = frameText.photographerName, copyrightText = frameText.copyrightText
+        let locationText = locationTextForFrame
         let isoV = iso, shutter = shutterSeconds, focal = lensLabel
         let useHEIF = useHEIF, quality = jpegQuality
         let portraitBlur = portraitBlur
@@ -975,7 +1028,7 @@ final class CameraManager: NSObject, ObservableObject {
                 ui = FrameRenderer.render(photo: ui, style: frameStyle, aspectLabel: aspect.rawValue,
                                           presetName: lut?.name ?? preset.name,
                                           iso: isoV, shutter: shutter, focal: focal,
-                                          modeName: modeName, text: frameText)
+                                          modeName: modeName, locationText: locationText, text: frameText)
             }
             var finalMessage = message
             var encoded: Data?
@@ -997,7 +1050,9 @@ final class CameraManager: NSObject, ObservableObject {
             }
             let pixelSize = CGSize(width: ui.size.width * ui.scale, height: ui.size.height * ui.scale)
             let finalData = Self.embedMetadata(data: data, sourceMetadata: metadata,
-                                               makerAppleID: nil, pixelSize: pixelSize) ?? data
+                                               makerAppleID: nil, pixelSize: pixelSize,
+                                               location: gpsLocation, artist: artistName,
+                                               copyright: copyrightText) ?? data
             let thumb = Self.makeThumbnail(ui)
             Task { @MainActor in
                 guard let self else { completion(); return }
@@ -1135,7 +1190,9 @@ final class CameraManager: NSObject, ObservableObject {
 
     /// 把源照片的 EXIF/TIFF 嵌入成片；方向已烘焙进像素，统一写 1；尺寸按成片修正。
     private static func embedMetadata(data: Data, sourceMetadata: [String: Any],
-                                      makerAppleID: String?, pixelSize: CGSize) -> Data? {
+                                      makerAppleID: String?, pixelSize: CGSize,
+                                      location: CLLocation? = nil,
+                                      artist: String = "", copyright: String = "") -> Data? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(src) else { return nil }
         let out = NSMutableData()
@@ -1149,6 +1206,33 @@ final class CameraManager: NSObject, ObservableObject {
         if var tiff = sourceMetadata[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
             tiff[kCGImagePropertyTIFFOrientation as String] = 1
             props[kCGImagePropertyTIFFDictionary as String] = tiff
+        }
+        // 拍摄者 / 版权写入 TIFF Artist / Copyright
+        if !artist.isEmpty || !copyright.isEmpty {
+            var tiff = (props[kCGImagePropertyTIFFDictionary as String] as? [String: Any]) ?? [:]
+            if !artist.isEmpty { tiff[kCGImagePropertyTIFFArtist as String] = artist }
+            if !copyright.isEmpty { tiff[kCGImagePropertyTIFFCopyright as String] = copyright }
+            props[kCGImagePropertyTIFFDictionary as String] = tiff
+        }
+        // GPS 写入 EXIF GPS 字典（经纬度/海拔/时间）
+        if let loc = location {
+            let lat = loc.coordinate.latitude, lon = loc.coordinate.longitude
+            let fmt = DateFormatter()
+            fmt.dateFormat = "yyyy:MM:dd"
+            fmt.timeZone = TimeZone(secondsFromGMT: 0)
+            let tfmt = DateFormatter()
+            tfmt.dateFormat = "HH:mm:ss"
+            tfmt.timeZone = TimeZone(secondsFromGMT: 0)
+            props[kCGImagePropertyGPSDictionary as String] = [
+                kCGImagePropertyGPSLatitude as String: abs(lat),
+                kCGImagePropertyGPSLatitudeRef as String: lat >= 0 ? "N" : "S",
+                kCGImagePropertyGPSLongitude as String: abs(lon),
+                kCGImagePropertyGPSLongitudeRef as String: lon >= 0 ? "E" : "W",
+                kCGImagePropertyGPSAltitude as String: abs(loc.altitude),
+                kCGImagePropertyGPSAltitudeRef as String: loc.altitude >= 0 ? 0 : 1,
+                kCGImagePropertyGPSDateStamp as String: fmt.string(from: loc.timestamp),
+                kCGImagePropertyGPSTimeStamp as String: tfmt.string(from: loc.timestamp),
+            ] as [String: Any]
         }
         props[kCGImagePropertyOrientation as String] = 1
         if let makerAppleID {
@@ -1378,4 +1462,14 @@ private final class MovieDelegate: NSObject, AVCaptureFileOutputRecordingDelegat
                     error: Error?) {
         completion(outputFileURL, error)
     }
+}
+
+/// CLLocationManager 代理转发（CameraManager 非 NSObject 子类时的桥接）。
+final class LocationDelegate: NSObject, CLLocationManagerDelegate {
+    private let onLocation: (CLLocation) -> Void
+    init(onLocation: @escaping (CLLocation) -> Void) { self.onLocation = onLocation }
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        if let loc = locations.last { onLocation(loc) }
+    }
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
 }

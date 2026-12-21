@@ -2710,6 +2710,16 @@ struct SettingsSheet: View {
                     frameTextToggle("ISO", \.showISO)
                     frameTextToggle("快门", \.showShutter)
                     frameTextToggle("日期", \.showDate)
+                    sectionTitle("拍摄者与地点 PHOTOGRAPHER")
+                    frameTextField(title: "拍摄者", placeholder: "姓名/署名，写入 EXIF Artist",
+                                   text: Binding(get: { frameText.photographerName },
+                                                 set: { frameText.photographerName = $0; persistFrameText() }))
+                    frameTextField(title: "版权", placeholder: "如 © 2026 Zhao，写入 EXIF Copyright",
+                                   text: Binding(get: { frameText.copyrightText },
+                                                 set: { frameText.copyrightText = $0; persistFrameText() }))
+                    frameTextToggle("边框显示拍摄者", \.showPhotographer)
+                    frameTextToggle("获取 GPS 写 EXIF", \.locationEnabled)
+                    frameTextToggle("边框显示地点", \.showLocation)
 
                     sectionTitle("应用图标 APP ICON")
                     HStack(spacing: 16) {
