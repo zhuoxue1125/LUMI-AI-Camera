@@ -12,7 +12,7 @@ targets:
     info:
       path: HassleKam/Info.plist
       properties:
-        CFBundleDisplayName: X相机
+        CFBundleDisplayName: zcam
         UILaunchStoryboardName: ""
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -20,8 +20,8 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSCameraUsageDescription: X相机 需要相机权限进行取景拍摄
-        NSPhotoLibraryAddUsageDescription: X相机 需要相册权限保存照片
+        NSCameraUsageDescription: zcam 需要相机权限进行取景拍摄
+        NSPhotoLibraryAddUsageDescription: zcam 需要相册权限保存照片
         UIRequiresFullScreen: true
     settings:
       base:

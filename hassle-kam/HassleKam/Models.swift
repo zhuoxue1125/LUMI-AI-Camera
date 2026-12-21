@@ -40,7 +40,7 @@ enum AspectMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// X相机五机身皮肤：柯达 / 徕卡 / 哈苏 / 法新社 / 富士，各自独立预设（LUT、画幅、边框、EV、颗粒…）。
+/// zcam五机身皮肤：柯达 / 徕卡 / 哈苏 / 法新社 / 富士，各自独立预设（LUT、画幅、边框、EV、颗粒…）。
 enum XCamMode: String, CaseIterable, Identifiable {
     case kodak, leica, hassel, afp, fuji
     var id: String { rawValue }
@@ -1297,7 +1297,7 @@ enum FrameRenderer {
             case .classic:
                 let font = text.uiFont(size: fontSize, weight: .medium)
                 let y = stripTop + bottom * 0.30
-                drawLeft(brand("X相机") + (aspectText.isEmpty ? "" : " · \(aspectText)"),
+                drawLeft(brand("zcam") + (aspectText.isEmpty ? "" : " · \(aspectText)"),
                          x: border, y: y, font: font, color: ink)
                 drawParamsRight(parts: paramParts, rightEdge: size.width - border, y: y,
                                 baseSize: fontSize, color: ink, maxWidth: size.width * 0.66)
@@ -1318,7 +1318,7 @@ enum FrameRenderer {
                 }
                 let font = text.uiFont(size: fontSize, weight: .medium)
                 let y = stripTop + bottom * 0.44
-                drawLeft(brand("X相机") + (aspectText.isEmpty ? "" : " · \(aspectText)"),
+                drawLeft(brand("zcam") + (aspectText.isEmpty ? "" : " · \(aspectText)"),
                          x: border, y: y, font: font, color: red)
                 drawParamsRight(parts: paramParts, rightEdge: size.width - border, y: y,
                                 baseSize: fontSize, color: ink, maxWidth: size.width * 0.66)

@@ -1,4 +1,4 @@
-// X相机 v1.3 — 五机身皮肤（柯达/徕卡/哈苏/法新社/富士）独立预设，UI 对照安卓实机，clean-room 自绘。
+// zcam v1.3 — 五机身皮肤（柯达/徕卡/哈苏/法新社/富士）独立预设，UI 对照安卓实机，clean-room 自绘。
 // All artwork below is drawn in code (gradients, Canvas grain, shapes).
 // No third-party images, fonts or trademark assets are used.
 import SwiftUI
@@ -119,11 +119,11 @@ extension XCamMode {
     }
     var brandSubtitle: String {
         switch self {
-        case .kodak: return "FILM LAB · 老徐实验室"
+        case .kodak: return "FILM LAB · zcam"
         case .leica: return "RANGEFINDER · WETZLAR"
-        case .hassel: return "XPAN OPTICS · 老徐实验室"
+        case .hassel: return "XPAN OPTICS · zcam"
         case .afp: return "PARIS · AGENCE FRANCE-PRESSE"
-        case .fuji: return "FILM SIMULATION · 老徐实验室"
+        case .fuji: return "FILM SIMULATION · zcam"
         }
     }
     var brandTitleColor: Color {
@@ -1580,7 +1580,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
                         EngravedLabel(text: "X CAMERA", size: 13, color: Color(hk: 0xD9D7D0), tracking: 5)
-                        Text("X相机 · 选择机身")
+                        Text("zcam · 选择机身")
                             .font(.system(size: 28, weight: .bold, design: .serif))
                             .foregroundColor(.white)
                         EngravedLabel(text: "柯达 · 徕卡 · 哈苏 · 法新社 · 富士 — 五套完整皮肤，每台独立预设",
@@ -3799,7 +3799,7 @@ struct SettingsSheet: View {
                     Text("从文件导入 .cube 或 .bin（33 点）LUT，导入后在滤镜列表「导入的 LUT」里选用，重启不丢失。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
 
-                    sectionTitle("老徐实验室 LAB")
+                    sectionTitle("zcam LAB")
                     VStack(alignment: .leading, spacing: 6) {
                         EngravedLabel(text: "D-76 显影流程", size: 11, color: palette.bodyText, tracking: 2)
                         Text("五套完整皮肤：柯达胶片冲洗 / 徕卡暗房 / 哈苏光圈成像 / 法新社电讯 / 富士胶片模拟，各自专属显影动画与独立预设；名称与标志仅作主题致敬。")
@@ -3818,7 +3818,7 @@ struct SettingsSheet: View {
                             Text("1.4.5").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("X相机 v1.4.5：相册可删照片、法新社灰黑/蓝黑/红黑/黄黑等全部 80 条 LUT 挂入各机身系列、设置可添加本地 LUT（.cube/.bin）、保存原图与关闭地理位置开关。柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("zcam v1.4.5：相册可删照片、法新社灰黑/蓝黑/红黑/黄黑等全部 80 条 LUT 挂入各机身系列、设置可添加本地 LUT（.cube/.bin）、保存原图与关闭地理位置开关。柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
