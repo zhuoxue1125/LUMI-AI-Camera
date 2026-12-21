@@ -5567,6 +5567,7 @@ struct PhotoEditorView: View {
     @State private var blendImage: UIImage? = nil
     @State private var recentAssets: [PHAsset] = []
     @State private var showBlendPicker = false
+    @State private var filmCategory = "全部"
 
     private let tabs = ["胶片", "调整", "边框", "质感", "裁切"]
     private let cropOptions: [(String, Double)] = [
@@ -5578,13 +5579,25 @@ struct PhotoEditorView: View {
         ("阴天", 6500, 4), ("日光", 5600, 0), ("自动", 6500, 0),
     ]
     private var editorPresets: [FilmPreset] {
-        Array(FilmPreset.all.filter { $0.id.hasPrefix("iphone_") || $0.id.hasPrefix("ricoh_") || $0.id.hasPrefix("pana_") }.prefix(14))
+        let base = FilmPreset.all.filter { $0.id.hasPrefix("iphone_") || $0.id.hasPrefix("ricoh_") || $0.id.hasPrefix("pana_") }
+        switch filmCategory {
+        case "彩色负片":
+            return Array(base.filter { $0.name.contains("负片") || $0.name.contains("Portra") || $0.name.contains("正片") }.prefix(14))
+        case "电影胶片":
+            return Array(base.filter { $0.name.contains("电影") || $0.name.contains("V-Log") || $0.name.contains("ETERNA") }.prefix(14))
+        case "反转片":
+            return Array(base.filter { $0.name.contains("Velvia") || $0.name.contains("反转") || $0.name.contains("鲜艳") }.prefix(14))
+        case "黑白":
+            return Array(base.filter { $0.name.contains("黑白") || $0.name.contains("ACROS") || $0.name.contains("Mono") }.prefix(14))
+        default:
+            return Array(base.prefix(14))
+        }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                Text("编辑").font(.system(size: 17, weight: .bold, design: .serif))
+                Text("照片编辑").font(.system(size: 17, weight: .bold))
                     .foregroundColor(lightTheme ? .black : .white)
                 Button { undo() } label: {
                     Image(systemName: "arrow.uturn.backward").foregroundColor(undoStack.isEmpty ? .gray : Color(hk: 0xFFC72C))
@@ -5592,6 +5605,15 @@ struct PhotoEditorView: View {
                 Button { redo() } label: {
                     Image(systemName: "arrow.uturn.forward").foregroundColor(redoStack.isEmpty ? .gray : Color(hk: 0xFFC72C))
                 }.buttonStyle(.plain).disabled(redoStack.isEmpty)
+                Button {
+                    undoStack.append(params); redoStack.removeAll()
+                    params = EditParams(); lastParams = params
+                } label: {
+                    Text("重置").font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(lightTheme ? .black : .white)
+                        .padding(.horizontal, 16).padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(lightTheme ? 0.7 : 0.12)))
+                }.buttonStyle(.plain)
                 Button { showHistogram.toggle() } label: {
                     Image(systemName: "chart.bar.xaxis").foregroundColor(showHistogram ? Color(hk: 0xFFC72C) : .white.opacity(0.8))
                 }.buttonStyle(.plain)
@@ -5608,6 +5630,15 @@ struct PhotoEditorView: View {
                     Image(systemName: "square.and.arrow.up").foregroundColor(.white.opacity(0.85))
                 }
                 Spacer()
+                Button { save() } label: {
+                    Text(saving ? "导出中…" : "导出照片")
+                        .font(.system(size: 14, weight: .bold)).foregroundColor(.white)
+                        .padding(.horizontal, 18).padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.25), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(saving || sourceCI == nil)
                 if rendering { ProgressView().tint(Color(hk: 0xFFC72C)) }
                 if !status.isEmpty {
                     Text(status).font(.system(size: 12)).foregroundColor(Color(hk: 0xFFC72C))
@@ -5666,9 +5697,9 @@ struct PhotoEditorView: View {
                         ForEach(tabs, id: \.self) { t in
                             Button { tab = t } label: {
                                 Text(t).font(.system(size: 13.5, weight: tab == t ? .heavy : .regular))
-                                    .foregroundColor(tab == t ? .black : .white.opacity(0.8))
+                                    .foregroundColor(tab == t ? .white : .white.opacity(0.8))
                                     .padding(.horizontal, 15).padding(.vertical, 9)
-                                    .background(Capsule().fill(tab == t ? Color(hk: 0xFFC72C) : Color.white.opacity(0.10)))
+                                    .background(Capsule().fill(tab == t ? Color(hk: 0xE23A2E) : Color.white.opacity(0.10)))
                             }
                             .buttonStyle(.plain)
                         }
@@ -5759,6 +5790,23 @@ struct PhotoEditorView: View {
             .padding(.vertical, 10)
         case "胶片":
             VStack(spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(["全部", "收藏", "彩色负片", "电影胶片", "反转片", "黑白"], id: \.self) { cat in
+                            Button { filmCategory = cat } label: {
+                                Text(cat).font(.system(size: 13, weight: filmCategory == cat ? .bold : .regular))
+                                    .foregroundColor(filmCategory == cat ? Color(hk: 0xE23A2E) : .white.opacity(0.75))
+                                    .padding(.horizontal, 14).padding(.vertical, 8)
+                                    .background(RoundedRectangle(cornerRadius: 10)
+                                        .fill(filmCategory == cat ? Color(hk: 0xE23A2E).opacity(0.14) : Color.white.opacity(0.06)))
+                                    .overlay(RoundedRectangle(cornerRadius: 10)
+                                        .stroke(filmCategory == cat ? Color(hk: 0xE23A2E) : Color.clear, lineWidth: 1.4))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 14).padding(.top, 10)
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         presetChip(id: "", name: "原图")
