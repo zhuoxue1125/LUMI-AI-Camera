@@ -246,9 +246,6 @@ final class CameraManager: NSObject, ObservableObject {
                     }
                 }
             }
-            if output === videoOutput {
-                conn.videoMinFrameDuration = CMTime(value: 1, timescale: 30)
-            }
             if conn.isVideoMirroringSupported {
                 conn.automaticallyAdjustsVideoMirroring = false
                 conn.isVideoMirrored = (pos == .front)
@@ -312,6 +309,11 @@ final class CameraManager: NSObject, ObservableObject {
             }
             if dev.isExposureModeSupported(.continuousAutoExposure) {
                 dev.exposureMode = .continuousAutoExposure
+            }
+            // 预览帧率封顶 30fps（降处理负载，照片不受影响）
+            let minDur = CMTime(value: 1, timescale: 30)
+            if CMTimeCompare(dev.activeFormat.minFrameDuration, minDur) <= 0 {
+                dev.activeVideoMinFrameDuration = minDur
             }
             dev.unlockForConfiguration()
         } catch {}
@@ -947,10 +949,11 @@ final class CameraManager: NSObject, ObservableObject {
         let isoV = iso, shutter = shutterSeconds, focal = lensLabel
         let useHEIF = useHEIF, quality = jpegQuality
         let portraitBlur = portraitBlur
+        let cropRatio = ratio(for: aspect)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var img = ci
             if !alreadyProcessed {
-                img = ImagePipeline.crop(img, ratio: ratio(for: aspect))
+                img = ImagePipeline.crop(img, ratio: cropRatio)
                 img = ImagePipeline.apply(img, preset: preset, lut: lut, intensity: intensity,
                                           grain: grain, postAdjust: postAdjust)
             }
