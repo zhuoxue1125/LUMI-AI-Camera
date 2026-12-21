@@ -7,6 +7,9 @@ import PhotosUI
 // 380–780nm 每 5nm 共 81 个波长：场景光谱 → 胶片三层染料密度（特性曲线）
 // → 透射光谱 → 放大机滤色 → 相纸三层感光 → 相纸染料反射光谱 → sRGB。
 // 染料吸收/相纸感光均为高斯曲线近似（非厂商实测数据），逐波长积分生成 33³ LUT。
+// 模型思路参考开源项目 spektrafilm（andreavolpato/spektrafilm，GPL-3.0）
+// 与 SpektraLens/SpektraLab 的光谱胶片模拟方法；本实现为独立近似重写，
+// 未复制其代码与测量数据。胶片/相纸名称仅说明所模拟材料，与厂商无隶属关系。
 
 struct FilmStock: Identifiable {
     let id: String; let name: String; let kind: String
@@ -331,7 +334,7 @@ struct DarkroomView: View {
                     Button { showTable = true } label: {
                         Label("观片台（\(lightTable.count) 张）", systemImage: "rectangle.grid.3x2")
                     }.buttonStyle(.bordered)
-                    Text("说明：81 波长（380–780nm）染料吸收×相纸感光逐波长积分的近似模型，非厂商实测光谱；RAW/ProRAW 导入走系统解码后冲洗。")
+                    Text("说明：81 波长（380–780nm）染料吸收×相纸感光逐波长积分近似模型，思路参考开源 spektrafilm（GPL-3.0），独立重写、非厂商实测光谱；RAW/ProRAW 导入走系统解码后冲洗。")
                         .font(.system(size: 11)).foregroundColor(.secondary)
                 }.padding(16)
             }
