@@ -822,8 +822,9 @@ final class CameraManager: NSObject, ObservableObject {
             }
         }
         settings.photoQualityPrioritization = quality
-        if !shutterSoundOn, #available(iOS 18.0, *),
-           photoOutput.isShutterSoundSuppressionSupported {
+        // 无条件抑制系统快门声：选品牌快门声时只响 App 声音、关闭时全静音，
+        // 避免 App 声与系统自带拍照音同时响（系统不支持抑制时无法消除叠加）
+        if #available(iOS 18.0, *), photoOutput.isShutterSoundSuppressionSupported {
             settings.isShutterSoundSuppressionEnabled = true
         }
         settings.isHighResolutionPhotoEnabled = highResolution && rawMode == .none

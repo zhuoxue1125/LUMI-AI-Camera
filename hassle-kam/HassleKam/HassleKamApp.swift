@@ -4,7 +4,9 @@ import UIKit
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        [.portrait, .landscapeLeft, .landscapeRight]
+        // 设置「自动横屏」关闭时界面锁定竖屏
+        let auto = UserDefaults.standard.object(forKey: "xcam.autoLandscape") as? Bool ?? true
+        return auto ? [.portrait, .landscapeLeft, .landscapeRight] : [.portrait]
     }
 }
 
