@@ -5,6 +5,17 @@ import ImageIO
 import Photos
 import UIKit
 
+/// 预览配置快照（文件级类型，避免 @MainActor 嵌套类型隔离问题）
+struct HKPreviewConfig {
+    var preset: FilmPreset = FilmPreset.all[0]
+    var lut: CubeLUT?
+    var intensity: Double = 1
+    var postAdjust = false
+    var ratio: CGFloat = 65.0 / 24.0
+    var peaking = false
+    var zebra = false
+}
+
 @MainActor
 final class CameraManager: NSObject, ObservableObject {
     // MARK: Published 状态（UI 绑定）
@@ -35,26 +46,40 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var zoomFactor: CGFloat = 1
 
     // MARK: UI 写入的拍摄参数
-    var preset: FilmPreset = FilmPreset.all[0]
-    var lut: CubeLUT?
-    var lutIntensity: Double = 1
+    var preset: FilmPreset = FilmPreset.all[0] { didSet { syncPreviewConfig() } }
+    var lut: CubeLUT? { didSet { syncPreviewConfig() } }
+    var lutIntensity: Double = 1 { didSet { syncPreviewConfig() } }
     /// 模式颗粒量（nil = 用预设自带；0 = 关），由当前机身模式独立设置写入
     var grainAmount: Double?
     /// 内置模式 LUT 时在 LUT 后叠模式微调（暖调/对比）
-    var postAdjustLUT = false
+    var postAdjustLUT = false { didSet { syncPreviewConfig() } }
     /// 当前机身模式名（边框文字用）
     var modeName = ""
-    var aspect: AspectMode = .xpan
+    var aspect: AspectMode = .xpan { didSet { syncPreviewConfig() } }
     var frameStyle: FrameStyle = .classic
     var mode: ShootMode = .normal
-    var showPeaking = false
-    var showZebra = false
+    var showPeaking = false { didSet { syncPreviewConfig() } }
+    var showZebra = false { didSet { syncPreviewConfig() } }
     var useProRAW = false
     var useHEIF = false
     var jpegQuality: Double = 0.95
     var manualFocus: Float? // nil = 自动对焦
     /// 人像虚化（Vision 人物分割，成片时应用）
     var portraitBlur = false
+    /// 边框文字自定义（字体/文字/信息项开关）
+    var frameText: FrameTextSettings = FrameTextSettings.load()
+    /// 当前设备方向（横屏取景：连接旋转角/画幅/对焦坐标随之切换）
+    private(set) var deviceOrientation: UIDeviceOrientation = .portrait
+    var isLandscape: Bool { deviceOrientation.isLandscape }
+    /// 有效画幅比：横屏时竖幅（3:4）自动转横幅（4:3），其余不变
+    var effectiveRatio: CGFloat {
+        let r = aspect.ratio
+        return (isLandscape && r < 1) ? 1 / r : r
+    }
+    func ratio(for aspect: AspectMode) -> CGFloat {
+        let r = aspect.ratio
+        return (isLandscape && r < 1) ? 1 / r : r
+    }
 
     // MARK: 内部
     private let session = AVCaptureSession()
@@ -63,7 +88,7 @@ final class CameraManager: NSObject, ObservableObject {
     private let photoOutput = AVCapturePhotoOutput()
     private let movieOutput = AVCaptureMovieFileOutput()
     private let videoOutput = AVCaptureVideoDataOutput()
-    private var device: AVCaptureDevice?
+    nonisolated(unsafe) private var device: AVCaptureDevice?
     private var currentType: AVCaptureDevice.DeviceType = .builtInWideAngleCamera
     private var position: AVCaptureDevice.Position = .back
     private var configured = false
@@ -75,7 +100,7 @@ final class CameraManager: NSObject, ObservableObject {
     private var burstTimer: Timer?
     private var intervalTimer: Timer?
     private var doubleExpFirst: CIImage?
-    private var lastHistogramTime: CFTimeInterval = 0
+    nonisolated(unsafe) private var lastHistogramTime: CFTimeInterval = 0
 
     // Live Art 待配对状态
     private var liveAssetID: String?
@@ -84,6 +109,20 @@ final class CameraManager: NSObject, ObservableObject {
     private var liveMovieURL: URL?
     private var liveMovieFailed = false
     private var livePhotoFinished = false
+
+    // 预览配置快照（主线程写、videoQueue 读，锁保护；预览处理全程不在主线程）
+    nonisolated(unsafe) private var previewConfig = HKPreviewConfig()
+    nonisolated private let previewConfigLock = NSLock()
+    func syncPreviewConfig() {
+        let cfg = HKPreviewConfig(preset: preset, lut: lut, intensity: lutIntensity,
+                                postAdjust: postAdjustLUT, ratio: effectiveRatio,
+                                peaking: showPeaking, zebra: showZebra)
+        previewConfigLock.lock(); previewConfig = cfg; previewConfigLock.unlock()
+    }
+    nonisolated func currentPreviewConfig() -> HKPreviewConfig {
+        previewConfigLock.lock(); defer { previewConfigLock.unlock() }
+        return previewConfig
+    }
 
     // 预览节流 + Night ART 累积（videoQueue 访问）
     nonisolated(unsafe) private var lastFrameTime: CFTimeInterval = 0
@@ -170,13 +209,45 @@ final class CameraManager: NSObject, ObservableObject {
         if pos == .back { currentType = dev.deviceType }
     }
 
+    /// 设备方向 → 连接旋转角（传感器原生横屏：landscapeLeft=0）
+    private var connectionRotationAngle: CGFloat {
+        switch deviceOrientation {
+        case .landscapeLeft: return 0
+        case .landscapeRight: return 180
+        case .portraitUpsideDown: return 270
+        default: return 90
+        }
+    }
+    /// 横屏手持时调用：预览/成片方向、画幅、对焦坐标一起切换
+    func setDeviceOrientation(_ orientation: UIDeviceOrientation) {
+        guard orientation.isPortrait || orientation.isLandscape,
+              orientation != deviceOrientation else { return }
+        deviceOrientation = orientation
+        syncPreviewConfig()
+        let pos = position
+        sessionQueue.async { [weak self] in
+            self?.applyConnectionSettings(position: pos)
+        }
+    }
+
     private func applyConnectionSettings(position pos: AVCaptureDevice.Position) {
+        let angle = connectionRotationAngle
         for output in [videoOutput, movieOutput, photoOutput] as [AVCaptureOutput] {
             guard let conn = output.connection(with: .video) else { continue }
             if #available(iOS 17.0, *) {
-                if conn.isVideoRotationAngleSupported(90) { conn.videoRotationAngle = 90 }
+                if conn.isVideoRotationAngleSupported(angle) { conn.videoRotationAngle = angle }
             } else {
-                if conn.isVideoOrientationSupported { conn.videoOrientation = .portrait }
+                if conn.isVideoOrientationSupported {
+                    switch angle {
+                    case 0: conn.videoOrientation = .landscapeRight
+                    case 180: conn.videoOrientation = .landscapeLeft
+                    case 270: conn.videoOrientation = .portraitUpsideDown
+                    default: conn.videoOrientation = .portrait
+                    }
+                }
+            }
+            if output === videoOutput {
+                conn.videoMinFrameDuration = CMTime(value: 1, timescale: 30)
             }
             if conn.isVideoMirroringSupported {
                 conn.automaticallyAdjustsVideoMirroring = false
@@ -192,6 +263,7 @@ final class CameraManager: NSObject, ObservableObject {
             self.attachDevice(type: type, position: pos)
             self.session.commitConfiguration()
             self.applyConnectionSettings(position: pos)
+            self.resetFocusExposure()
             let proRAW = self.photoOutput.isAppleProRAWSupported
             Task { @MainActor in self.supportsProRAW = proRAW }
         }
@@ -220,22 +292,65 @@ final class CameraManager: NSObject, ObservableObject {
 
     // MARK: - 对焦 / 曝光 / 灯
 
-    func focus(at normalized: CGPoint) {
+    /// 切镜头后复位连续对焦/测光（长焦切换后点按对焦失效的修复之一：
+    /// 旧设备残留的 autoFocus 锁定状态不再带到新镜头）
+    private func resetFocusExposure() {
         guard let dev = device else { return }
+        do {
+            try dev.lockForConfiguration()
+            if dev.isSubjectAreaChangeMonitoringEnabled == false {
+                dev.isSubjectAreaChangeMonitoringEnabled = true
+            }
+            if dev.isFocusPointOfInterestSupported {
+                dev.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5)
+            }
+            if dev.isFocusModeSupported(.continuousAutoFocus) {
+                dev.focusMode = .continuousAutoFocus
+            }
+            if dev.isExposurePointOfInterestSupported {
+                dev.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5)
+            }
+            if dev.isExposureModeSupported(.continuousAutoExposure) {
+                dev.exposureMode = .continuousAutoExposure
+            }
+            dev.unlockForConfiguration()
+        } catch {}
+    }
+
+    func focus(at normalized: CGPoint) {
         manualFocus = nil
         let manual = manualExposure
-        sessionQueue.async {
+        let orientation = deviceOrientation
+        // 在 sessionQueue 内取当前 device，避免切镜头瞬间拿到旧镜头
+        sessionQueue.async { [weak self] in
+            guard let self, let dev = self.device else { return }
+            // 预览坐标 → 传感器坐标（按当前方向映射）
+            let p: CGPoint
+            switch orientation {
+            case .landscapeLeft: p = normalized
+            case .landscapeRight: p = CGPoint(x: 1 - normalized.x, y: 1 - normalized.y)
+            case .portraitUpsideDown: p = CGPoint(x: 1 - normalized.y, y: normalized.x)
+            default: p = CGPoint(x: normalized.y, y: 1 - normalized.x)
+            }
             do {
                 try dev.lockForConfiguration()
-                // 竖屏预览坐标 → 传感器横屏坐标（近似）
-                let p = CGPoint(x: normalized.y, y: 1 - normalized.x)
+                dev.isSubjectAreaChangeMonitoringEnabled = true
                 if dev.isFocusPointOfInterestSupported {
+                    // 先切连续对焦再设点+单次对焦，确保每次点按都重新触发
+                    // （已处于 autoFocus 时直接设点不会重对焦，长焦上表现为没反应）
+                    if dev.isFocusModeSupported(.continuousAutoFocus) {
+                        dev.focusMode = .continuousAutoFocus
+                    }
                     dev.focusPointOfInterest = p
-                    if dev.isFocusModeSupported(.autoFocus) { dev.focusMode = .autoFocus }
+                    if dev.isFocusModeSupported(.autoFocus) {
+                        dev.focusMode = .autoFocus
+                    }
                 }
                 if dev.isExposurePointOfInterestSupported {
                     dev.exposurePointOfInterest = p
-                    if !manual, dev.isExposureModeSupported(.autoExpose) { dev.exposureMode = .autoExpose }
+                    if !manual, dev.isExposureModeSupported(.continuousAutoExposure) {
+                        dev.exposureMode = .continuousAutoExposure
+                    }
                 }
                 dev.unlockForConfiguration()
             } catch {}
@@ -309,8 +424,8 @@ final class CameraManager: NSObject, ObservableObject {
     /// 数字变焦（焦段刻度 70/131/25× 用；上限取设备 maxAvailableVideoZoomFactor 与 25 的较小值）。
     func setZoom(_ factor: CGFloat) {
         zoomFactor = factor
-        guard let dev = device else { return }
-        sessionQueue.async {
+        sessionQueue.async { [weak self] in
+            guard let self, let dev = self.device else { return }
             do {
                 try dev.lockForConfiguration()
                 let cap = min(dev.maxAvailableVideoZoomFactor, 25)
@@ -634,7 +749,7 @@ final class CameraManager: NSObject, ObservableObject {
                 return
             }
             let processed = ImagePipeline.apply(
-                ImagePipeline.crop(ci, ratio: self.aspect.ratio),
+                ImagePipeline.crop(ci, ratio: self.effectiveRatio),
                 preset: self.preset, lut: self.lut, intensity: self.lutIntensity,
                 grain: self.grainAmount, postAdjust: self.postAdjustLUT)
             if let first = self.doubleExpFirst {
@@ -664,7 +779,7 @@ final class CameraManager: NSObject, ObservableObject {
         nightActive = true
         nightImage = nil
         nightStart = CACurrentMediaTime()
-        nightAspectRatio = aspect.ratio
+        nightAspectRatio = effectiveRatio
         lastNightProgress = -1
         nightLock.unlock()
         statusText = "Night ART 累积中 0%"
@@ -768,9 +883,9 @@ final class CameraManager: NSObject, ObservableObject {
             return
         }
         // 照片套滤镜裁切 + 模式边框（实况照片相框），嵌入配对标识后与视频存为 Live Photo
-        let preset = preset, lut = lut, intensity = lutIntensity, ratio = aspect.ratio
+        let preset = preset, lut = lut, intensity = lutIntensity, ratio = effectiveRatio
         let grain = grainAmount, postAdjust = postAdjustLUT
-        let frameStyle = frameStyle, modeName = modeName
+        let frameStyle = frameStyle, modeName = modeName, frameText = frameText
         let aspectLabel = aspect.rawValue, isoV = iso, shutter = shutterSeconds, focal = lensLabel
         let quality = jpegQuality
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -790,7 +905,7 @@ final class CameraManager: NSObject, ObservableObject {
                 ui = FrameRenderer.render(photo: ui, style: frameStyle, aspectLabel: aspectLabel,
                                           presetName: lut?.name ?? preset.name,
                                           iso: isoV, shutter: shutter, focal: focal,
-                                          modeName: modeName)
+                                          modeName: modeName, text: frameText)
             }
             let jpeg = ui.jpegData(compressionQuality: quality) ?? Data()
             let final = Self.embedMetadata(data: jpeg, sourceMetadata: metadata,
@@ -828,13 +943,14 @@ final class CameraManager: NSObject, ObservableObject {
         let grain = grainAmount, postAdjust = postAdjustLUT, modeName = modeName
         let aspect = aspectOverride ?? aspect
         let frameStyle = frameStyle
+        let frameText = frameText
         let isoV = iso, shutter = shutterSeconds, focal = lensLabel
         let useHEIF = useHEIF, quality = jpegQuality
         let portraitBlur = portraitBlur
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var img = ci
             if !alreadyProcessed {
-                img = ImagePipeline.crop(img, ratio: aspect.ratio)
+                img = ImagePipeline.crop(img, ratio: ratio(for: aspect))
                 img = ImagePipeline.apply(img, preset: preset, lut: lut, intensity: intensity,
                                           grain: grain, postAdjust: postAdjust)
             }
@@ -856,7 +972,7 @@ final class CameraManager: NSObject, ObservableObject {
                 ui = FrameRenderer.render(photo: ui, style: frameStyle, aspectLabel: aspect.rawValue,
                                           presetName: lut?.name ?? preset.name,
                                           iso: isoV, shutter: shutter, focal: focal,
-                                          modeName: modeName)
+                                          modeName: modeName, text: frameText)
             }
             var finalMessage = message
             var encoded: Data?
@@ -1042,7 +1158,7 @@ final class CameraManager: NSObject, ObservableObject {
 
     // MARK: - 预览辅助（斑马纹 / 峰值对焦 / 直方图）
 
-    private func colorizedMask(_ mask: CIImage, red: Double, green: Double, blue: Double,
+    nonisolated private func colorizedMask(_ mask: CIImage, red: Double, green: Double, blue: Double,
                                alpha: Double) -> CIImage {
         let matrix = CIFilter(name: "CIColorMatrix")!
         matrix.setValue(mask, forKey: kCIInputImageKey)
@@ -1053,14 +1169,14 @@ final class CameraManager: NSObject, ObservableObject {
         return matrix.outputImage ?? mask
     }
 
-    private func compositeOver(_ overlay: CIImage, base: CIImage) -> CIImage {
+    nonisolated private func compositeOver(_ overlay: CIImage, base: CIImage) -> CIImage {
         let over = CIFilter(name: "CISourceOverCompositing")!
         over.setValue(overlay.cropped(to: base.extent), forKey: kCIInputImageKey)
         over.setValue(base, forKey: "inputBackgroundImage")
         return (over.outputImage ?? base).cropped(to: base.extent)
     }
 
-    private func applyZebra(to image: CIImage) -> CIImage {
+    nonisolated private func applyZebra(to image: CIImage) -> CIImage {
         let threshold = CIFilter(name: "CIColorThreshold")!
         threshold.setValue(image, forKey: kCIInputImageKey)
         threshold.setValue(0.95, forKey: "inputThreshold")
@@ -1068,7 +1184,7 @@ final class CameraManager: NSObject, ObservableObject {
         return compositeOver(colorizedMask(mask, red: 1, green: 0.1, blue: 0.1, alpha: 0.55), base: image)
     }
 
-    private func applyPeaking(to image: CIImage) -> CIImage {
+    nonisolated private func applyPeaking(to image: CIImage) -> CIImage {
         let edges = CIFilter(name: "CIEdges")!
         edges.setValue(image, forKey: kCIInputImageKey)
         edges.setValue(2.0, forKey: kCIInputIntensityKey)
@@ -1080,7 +1196,7 @@ final class CameraManager: NSObject, ObservableObject {
         return compositeOver(colorizedMask(mask, red: 0.2, green: 1, blue: 0.2, alpha: 0.9), base: image)
     }
 
-    private func computeHistogram(_ image: CIImage) -> [Float] {
+    nonisolated private func computeHistogram(_ image: CIImage) -> [Float] {
         let width = 96, height = 64
         guard image.extent.width > 0 else { return Array(repeating: 0, count: 64) }
         let scale = CGFloat(width) / image.extent.width
@@ -1115,7 +1231,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
                                    didOutput sampleBuffer: CMSampleBuffer,
                                    from connection: AVCaptureConnection) {
         let now = CACurrentMediaTime()
-        guard now - lastFrameTime > 1.0 / 24.0 else { return }
+        guard now - lastFrameTime > 1.0 / 30.0 else { return }
         lastFrameTime = now
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
@@ -1164,36 +1280,46 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             }
         }
 
-        Task { @MainActor [weak self] in
+        // 预览处理全程在 videoQueue（此前在主线程逐帧渲染，23 镜头取景卡顿延迟）：
+        // 长边压到 960 + 轻量色彩链（无颗粒/暗角），只把成品图发回主线程。
+        let cfg = currentPreviewConfig()
+        var img = ImagePipeline.crop(CIImage(cvPixelBuffer: pb), ratio: cfg.ratio)
+        let longSide = max(img.extent.width, img.extent.height)
+        if longSide > 960 {
+            let scale = 960 / longSide
+            img = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
+        img = ImagePipeline.applyPreview(img, preset: cfg.preset, lut: cfg.lut,
+                                         intensity: cfg.intensity, postAdjust: cfg.postAdjust)
+        if cfg.zebra { img = applyZebra(to: img) }
+        if cfg.peaking { img = applyPeaking(to: img) }
+        guard let cg = ImagePipeline.context.createCGImage(img, from: img.extent) else { return }
+        let preview = UIImage(cgImage: cg)
+        // 直方图 + 自动曝光读数每 0.5 秒刷新（同样不在主线程算）
+        var hist: [Float]?
+        var isoReading: Float?
+        var shutterReading: Double?
+        var focusText: String?
+        if now - lastHistogramTime > 0.5 {
+            lastHistogramTime = now
+            hist = computeHistogram(img)
+            if let dev = device {
+                isoReading = dev.iso
+                shutterReading = CMTimeGetSeconds(dev.exposureDuration)
+                let pos = Double(dev.lensPosition)
+                let meters = pos > 0.97 ? 13.05 : min(13.05, 0.14 / max(0.02, 1.0 - pos))
+                focusText = String(format: "%.2fm", meters)
+            }
+        }
+        DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            var img = ImagePipeline.crop(CIImage(cvPixelBuffer: pb), ratio: self.aspect.ratio)
-            if img.extent.width > 1080 {
-                let s = 1080 / img.extent.width
-                img = img.transformed(by: CGAffineTransform(scaleX: s, y: s))
+            self.previewImage = preview
+            if let hist { self.histogram = hist }
+            if !self.manualExposure {
+                if let isoReading { self.iso = isoReading }
+                if let shutterReading { self.shutterSeconds = shutterReading }
             }
-            img = ImagePipeline.apply(img, preset: self.preset, lut: self.lut, intensity: self.lutIntensity,
-                grain: self.grainAmount, postAdjust: self.postAdjustLUT)
-            // 直方图 + 自动曝光读数每 0.5 秒刷新
-            let t = CACurrentMediaTime()
-            if t - self.lastHistogramTime > 0.5 {
-                self.lastHistogramTime = t
-                self.histogram = self.computeHistogram(img)
-                if let dev = self.device {
-                    if !self.manualExposure {
-                        self.iso = dev.iso
-                        self.shutterSeconds = CMTimeGetSeconds(dev.exposureDuration)
-                    }
-                    // lensPosition 0=最近 1=无穷远，粗换算成米（显示用，非测距）
-                    let pos = Double(dev.lensPosition)
-                    let meters = pos > 0.97 ? 13.05 : min(13.05, 0.14 / max(0.02, 1.0 - pos))
-                    self.focusDistanceText = String(format: "%.2fm", meters)
-                }
-            }
-            if self.showZebra { img = self.applyZebra(to: img) }
-            if self.showPeaking { img = self.applyPeaking(to: img) }
-            if let cg = ImagePipeline.context.createCGImage(img, from: img.extent) {
-                self.previewImage = UIImage(cgImage: cg)
-            }
+            if let focusText { self.focusDistanceText = focusText }
         }
     }
 }

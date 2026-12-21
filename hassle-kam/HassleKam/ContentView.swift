@@ -971,6 +971,8 @@ struct ContentView: View {
     @State private var manualFocusOn = false
     @State private var manualFocusValue = 0.5
     @State private var splashToken = 0
+    @State private var deviceOrientation: UIDeviceOrientation = .portrait
+    private var isLandscapeUI: Bool { deviceOrientation.isLandscape }
 
     private let bodies: [XCamMode] = [.kodak, .leica, .hassel, .afp, .fuji]
     private let aspects: [AspectMode] = [.portrait34, .film32, .x2d, .wide, .xpan, .square]
@@ -1029,6 +1031,9 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            deviceOrientation = UIDevice.current.orientation
+            camera.setDeviceOrientation(deviceOrientation)
             loadCustomPresets()
             loadStoredLUTs()
             applyStoredConfig()
@@ -1039,6 +1044,13 @@ struct ContentView: View {
                     withAnimation(.easeInOut(duration: 0.45)) { phase = .picker }
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIDevice.orientationDidChangeNotification)) { _ in
+            let o = UIDevice.current.orientation
+            guard o.isPortrait || o.isLandscape else { return }
+            withAnimation(.easeInOut(duration: 0.3)) { deviceOrientation = o }
+            camera.setDeviceOrientation(o)
         }
         .onChange(of: volumeShutter) { on in volumeMonitor.enabled = on }
         .onChange(of: volumeMonitor.triggerCount) { _ in
@@ -1073,7 +1085,9 @@ struct ContentView: View {
         camera.useHEIF = useHEIFStored
         camera.jpegQuality = jpegQualityStored
         camera.portraitBlur = portraitBlurStored
+        camera.frameText = FrameTextSettings.load()
         applySettingsToCamera()
+        camera.syncPreviewConfig()
         // 相机设备异步就绪，EV 稍后再补一次
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { camera.applyExposure() }
     }
@@ -1360,14 +1374,34 @@ struct ContentView: View {
             LeatherView(palette: palette).ignoresSafeArea()
             // 安卓实机布局：顶部胶囊栏 → 品牌刻字 → 取景框 → 模式胶囊+焦段
             // → 胶片强度/颗粒 → 参数条 → 相册/品牌快门/刻字
-            VStack(spacing: 0) {
-                topCapsuleBar
-                brandEngraving
-                viewfinderArea
-                modeCapsuleRow
-                intensityGrainRow
-                paramBar
-                shutterDeck
+            if isLandscapeUI {
+                // 横屏：左取景、右控制列，文字图标随握持方向横向排布
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        topCapsuleBar
+                        viewfinderArea
+                    }
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            brandEngraving
+                            modeCapsuleRow
+                            intensityGrainRow
+                            paramBar
+                            shutterDeck
+                        }
+                    }
+                    .frame(width: 348)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    topCapsuleBar
+                    brandEngraving
+                    viewfinderArea
+                    modeCapsuleRow
+                    intensityGrainRow
+                    paramBar
+                    shutterDeck
+                }
             }
             if showPro { proPanel.transition(.move(edge: .bottom)) }
             if showSkinPicker { skinPickerOverlay.transition(.opacity) }
@@ -1548,9 +1582,15 @@ struct ContentView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { camera.setZoom(1) }
             } else { camera.setZoom(3) }
         case "131":
-            camera.setZoom(5.7)
+            // 先切长焦镜头再在其上变焦（此前停留在当前镜头数字放大，
+            // 且切镜头后对焦状态残留导致点按对焦没反应）
+            if lens(.builtInTelephotoCamera, "长焦") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { camera.setZoom(1.9) }
+            } else { camera.setZoom(5.7) }
         default:
-            camera.setZoom(25)
+            if lens(.builtInTelephotoCamera, "长焦") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { camera.setZoom(8.3) }
+            } else { camera.setZoom(25) }
         }
     }
 
@@ -1940,7 +1980,7 @@ struct ContentView: View {
         GeometryReader { geo in
             let availW = geo.size.width - 16
             let availH = geo.size.height - 8
-            let ratio = aspect.ratio
+            let ratio = camera.effectiveRatio
             let w = min(availW, availH * ratio)
             let h = w / ratio
             ZStack {
@@ -2069,6 +2109,7 @@ struct ContentView: View {
         .onTapGesture { location in
             let nx = min(max(location.x / w, 0), 1)
             let ny = min(max(location.y / h, 0), 1)
+            manualFocusOn = false
             camera.focus(at: CGPoint(x: nx, y: ny))
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             focusPoint = CGPoint(x: nx, y: ny)
@@ -2116,7 +2157,8 @@ struct ContentView: View {
     }
 
     private func levelOverlay(width w: CGFloat, height h: CGFloat) -> some View {
-        let roll = level.rollDegrees
+        let rawRoll = level.rollDegrees
+        let roll = isLandscapeUI ? (rawRoll > 0 ? rawRoll - 90 : rawRoll + 90) : rawRoll
         let aligned = abs(roll) < 1.0
         return ZStack {
             Rectangle().fill(Color.white.opacity(0.35)).frame(width: 46, height: 1)
@@ -2267,7 +2309,7 @@ struct ContentView: View {
                             UISelectionFeedbackGenerator().selectionChanged()
                             showSettings = true
                         } label: {
-                            Text("更换边框样式")
+                            Text("边框样式 / 文字")
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundColor(palette.bodyText)
                                 .frame(maxWidth: .infinity).padding(.vertical, 10)
@@ -2512,9 +2554,9 @@ struct ContentView: View {
 
     private var settingsSheet: some View {
         SettingsSheet(palette: palette, currentFrame: frameStyle, modeName: xcamMode.name,
-                      frameStyles: frameStyles, volumeShutter: $volumeShutter, developAnim: $developAnim) { f in
-            setFrameStyle(f)
-        }
+                      frameStyles: frameStyles, volumeShutter: $volumeShutter, developAnim: $developAnim,
+                      onSelectFrame: { f in setFrameStyle(f) },
+                      onFrameTextChange: { t in camera.frameText = t })
         .presentationDetents([.medium, .large])
     }
 
@@ -2585,6 +2627,8 @@ struct SettingsSheet: View {
     @Binding var volumeShutter: Bool
     @Binding var developAnim: Bool
     let onSelectFrame: (FrameStyle) -> Void
+    var onFrameTextChange: (FrameTextSettings) -> Void = { _ in }
+    @State private var frameText = FrameTextSettings.load()
     @Environment(\.dismiss) private var dismiss
     @State private var iconMessage: String? = nil
     @State private var currentIcon: String? = UIApplication.shared.alternateIconName
@@ -2653,6 +2697,32 @@ struct SettingsSheet: View {
                         Rectangle().fill(palette.hairline).frame(height: 1)
                     }
 
+                    sectionTitle("边框文字 FRAME TEXT")
+                    Text("改边框底边文字的字体、内容与信息项，成片立即生效（各边框通用）。")
+                        .font(.system(size: 11)).foregroundColor(palette.dimText)
+                    EngravedSegmented(title: "字体",
+                                      items: ["默认", "衬线", "等宽", "圆体", "手写"],
+                                      selection: Binding(
+                                        get: { ["default", "serif", "mono", "rounded", "handwriting"]
+                                            .firstIndex(of: frameText.fontChoice) ?? 0 },
+                                        set: { v in
+                                            frameText.fontChoice = ["default", "serif", "mono", "rounded", "handwriting"][v]
+                                            persistFrameText()
+                                        }),
+                                      palette: palette)
+                    frameTextField(title: "品牌行", placeholder: "留空用边框默认品牌字",
+                                   text: Binding(get: { frameText.brandText },
+                                                 set: { frameText.brandText = $0; persistFrameText() }))
+                    frameTextField(title: "副行", placeholder: "留空用默认副行",
+                                   text: Binding(get: { frameText.subText },
+                                                 set: { frameText.subText = $0; persistFrameText() }))
+                    frameTextToggle("画幅", \.showAspect)
+                    frameTextToggle("滤镜名", \.showPreset)
+                    frameTextToggle("焦段", \.showFocal)
+                    frameTextToggle("ISO", \.showISO)
+                    frameTextToggle("快门", \.showShutter)
+                    frameTextToggle("日期", \.showDate)
+
                     sectionTitle("应用图标 APP ICON")
                     HStack(spacing: 16) {
                         ForEach(iconOptions) { opt in
@@ -2706,10 +2776,10 @@ struct SettingsSheet: View {
                         HStack {
                             EngravedLabel(text: "X CAMERA", size: 12, color: palette.bodyText, tracking: 3)
                             Spacer()
-                            Text("1.3").font(.system(size: 13, weight: .bold, design: .monospaced))
+                            Text("1.3.1").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("X相机 v1.3：柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("X相机 v1.3.1：柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
@@ -2721,6 +2791,31 @@ struct SettingsSheet: View {
                 .padding(.horizontal, 20)
             }
         }
+    }
+
+    private func persistFrameText() {
+        frameText.save()
+        onFrameTextChange(frameText)
+    }
+    private func frameTextToggle(_ title: String,
+                                 _ keyPath: WritableKeyPath<FrameTextSettings, Bool>) -> some View {
+        EngravedToggle(title: title, isOn: Binding(
+            get: { frameText[keyPath: keyPath] },
+            set: { frameText[keyPath: keyPath] = $0; persistFrameText() }), palette: palette)
+    }
+    private func frameTextField(title: String, placeholder: String,
+                                text: Binding<String>) -> some View {
+        HStack(spacing: 10) {
+            EngravedLabel(text: title, size: 11, color: palette.bodyText, tracking: 1.6)
+                .frame(width: 52, alignment: .leading)
+            TextField(placeholder, text: text)
+                .font(.system(size: 14))
+                .foregroundColor(palette.bodyText)
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.35)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.hairline, lineWidth: 1))
+        }
+        .padding(.vertical, 3)
     }
 
     private func sectionTitle(_ s: String) -> some View {

@@ -1,6 +1,7 @@
 import Foundation
 import CoreImage
 import Vision
+import Metal
 import UIKit
 
 // MARK: - 画幅 / 机身主题 / 拍摄模式 / 相框
@@ -504,7 +505,48 @@ struct CubeLUT: Identifiable, Equatable {
 // MARK: - 图像管线
 
 enum ImagePipeline {
-    static let context = CIContext(options: [.useSoftwareRenderer: false])
+    /// Metal 渲染 + 不缓存中间结果（预览逐帧，避免显存膨胀与卡顿）
+    static let context: CIContext = {
+        if let device = MTLCreateSystemDefaultDevice() {
+            return CIContext(mtlDevice: device, options: [.cacheIntermediates: false])
+        }
+        return CIContext(options: [.useSoftwareRenderer: false, .cacheIntermediates: false])
+    }()
+
+    /// 预览轻量链：只套 LUT/色彩链，跳过颗粒（CIRandomGenerator 逐帧最贵）、
+    /// 暗角与强度 dissolve；成片仍走完整 apply。强度 <1 时用色彩参数插值近似。
+    static func applyPreview(_ image: CIImage, preset: FilmPreset, lut: CubeLUT?,
+                             intensity: Double, postAdjust: Bool = false) -> CIImage {
+        let amount = min(max(intensity, 0), 1)
+        if amount <= 0 { return image }
+        var img = image
+        if let lut {
+            let f = CIFilter(name: "CIColorCube")!
+            f.setValue(img, forKey: kCIInputImageKey)
+            f.setValue(lut.size, forKey: "inputCubeDimension")
+            f.setValue(lut.data, forKey: "inputCubeData")
+            img = f.outputImage ?? img
+            if postAdjust { img = colorChain(img, preset: preset) }
+            if amount < 0.999 {
+                img = dissolve(from: image, to: img.cropped(to: image.extent), time: amount)
+            }
+        } else {
+            var p = preset
+            if amount < 0.999 {
+                p.saturation = 1 + (p.saturation - 1) * amount
+                p.contrast = 1 + (p.contrast - 1) * amount
+                p.brightness *= amount
+                p.vibrance *= amount
+                p.sepia *= amount
+                p.fade *= amount
+                p.temperature = 6500 + (p.temperature - 6500) * amount
+                p.tint *= amount
+                if amount < 0.5 { p.mono = false }
+            }
+            img = colorChain(img, preset: p)
+        }
+        return img.cropped(to: image.extent)
+    }
 
     /// 套预设（或 LUT）+ 颗粒 + 暗角，再按 intensity（0...1）与原图混合。
     /// 有 LUT 时默认 LUT 替代预设色彩链；postAdjust=true（内置模式 LUT）时在 LUT 后
@@ -709,20 +751,83 @@ enum ImagePipeline {
     }
 }
 
+// MARK: - 边框文字自定义（字体 / 自定义文字 / 信息项开关，持久保存）
+
+struct FrameTextSettings: Codable, Equatable {
+    /// default / serif / mono / rounded / handwriting
+    var fontChoice: String = "default"
+    /// 品牌行自定义（空 = 用各边框默认品牌字）
+    var brandText: String = ""
+    /// 副行自定义（空 = 默认副行/日期位置不叠加）
+    var subText: String = ""
+    var showAspect: Bool = true
+    var showPreset: Bool = true
+    var showFocal: Bool = true
+    var showISO: Bool = true
+    var showShutter: Bool = true
+    var showDate: Bool = true
+
+    static let storageKey = "xcam.frameText"
+    static func load() -> FrameTextSettings {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let v = try? JSONDecoder().decode(FrameTextSettings.self, from: data)
+        else { return FrameTextSettings() }
+        return v
+    }
+    func save() {
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: Self.storageKey)
+        }
+    }
+    /// 按所选字体生成 UIFont（手写用系统 Bradley Hand，缺失回退衬线）
+    func uiFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
+        switch fontChoice {
+        case "serif":
+            let base = UIFont.systemFont(ofSize: size, weight: weight)
+            return UIFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: size)
+        case "mono":
+            return UIFont.monospacedSystemFont(ofSize: size, weight: weight)
+        case "rounded":
+            let base = UIFont.systemFont(ofSize: size, weight: weight)
+            return UIFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: size)
+        case "handwriting":
+            return UIFont(name: "BradleyHandITCTT-Bold", size: size)
+                ?? UIFont(name: "SnellRoundhand-Bold", size: size)
+                ?? uiFontSerif(size: size, weight: weight)
+        default:
+            return UIFont.systemFont(ofSize: size, weight: weight)
+        }
+    }
+    private func uiFontSerif(size: CGFloat, weight: UIFont.Weight) -> UIFont {
+        let base = UIFont.systemFont(ofSize: size, weight: weight)
+        return UIFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: size)
+    }
+}
+
 // MARK: - 相框绘制（全部代码自绘，文字致敬，不使用商标 logo 图）
 
 enum FrameRenderer {
     static func render(photo: UIImage, style: FrameStyle, aspectLabel: String,
                        presetName: String, iso: Float, shutter: Double, focal: String,
-                       modeName: String = "") -> UIImage {
+                       modeName: String = "",
+                       text: FrameTextSettings = FrameTextSettings.load()) -> UIImage {
         guard style != .none, photo.size.width > 0, photo.size.height > 0 else { return photo }
         let w = photo.size.width
         let shutterText = shutter >= 1 ? String(format: "%.0fs", shutter)
             : (shutter > 0 ? "1/\(Int((1.0 / shutter).rounded()))" : "--")
-        let params = "\(presetName)  \(focal)  ISO \(Int(iso))  \(shutterText)"
+        var paramParts: [String] = []
+        if text.showPreset, !presetName.isEmpty { paramParts.append(presetName) }
+        if text.showFocal, !focal.isEmpty { paramParts.append(focal) }
+        if text.showISO { paramParts.append("ISO \(Int(iso))") }
+        if text.showShutter { paramParts.append(shutterText) }
+        let params = paramParts.joined(separator: "  ")
+        let aspectText = text.showAspect ? aspectLabel : ""
+        let brandOverride = text.brandText.trimmingCharacters(in: .whitespaces)
+        let subOverride = text.subText.trimmingCharacters(in: .whitespaces)
+        func brand(_ fallback: String) -> String { brandOverride.isEmpty ? fallback : brandOverride }
         let dateFmt = DateFormatter()
         dateFmt.dateFormat = "yyyy-MM-dd"
-        let dateText = dateFmt.string(from: Date())
+        let dateText = text.showDate ? dateFmt.string(from: Date()) : ""
 
         // border = 左右/顶边宽（afp/kodak 另有顶带），bottom = 底带高
         let border: CGFloat
@@ -816,12 +921,12 @@ enum FrameRenderer {
                 yellow.setFill()
                 ctx.fill(CGRect(x: 0, y: topBand - max(3, w * 0.006), width: size.width, height: max(3, w * 0.006)))
                 ctx.fill(CGRect(x: 0, y: stripTop, width: size.width, height: max(3, w * 0.006)))
-                let titleFont = UIFont.systemFont(ofSize: fontSize * 1.05, weight: .heavy)
-                let monoFont = UIFont.monospacedSystemFont(ofSize: fontSize * 0.88, weight: .medium)
+                let titleFont = text.uiFont(size: fontSize * 1.05, weight: .heavy)
+                let monoFont = text.uiFont(size: fontSize * 0.88, weight: .medium)
                 let y = stripTop + bottom * 0.42
-                drawSides(left: "KODAK PORTRA 400", right: params, y: y,
+                drawSides(left: brand("KODAK PORTRA 400"), right: params, y: y,
                           font: titleFont, leftColor: yellow, rightColor: cream)
-                drawSides(left: "▶ 12A   \(aspectLabel)", right: dateText,
+                drawSides(left: subOverride.isEmpty ? "▶ 12A   \(aspectText)" : subOverride, right: dateText,
                           y: y + fontSize * 1.35, font: monoFont,
                           leftColor: yellow.withAlphaComponent(0.85),
                           rightColor: cream.withAlphaComponent(0.75))
@@ -833,11 +938,17 @@ enum FrameRenderer {
                 red.setFill()
                 ctx.cgContext.fillEllipse(in: CGRect(x: border, y: dotCenterY - dotR,
                                                      width: dotR * 2, height: dotR * 2))
-                let titleFont = UIFont.systemFont(ofSize: fontSize * 1.08, weight: .semibold)
-                drawLeft("Leica M9", x: border + dotR * 2 + fontSize * 0.45,
+                let titleFont = text.uiFont(size: fontSize * 1.08, weight: .semibold)
+                drawLeft(brand("Leica M9"), x: border + dotR * 2 + fontSize * 0.45,
                          y: dotCenterY - fontSize * 0.62, font: titleFont, color: ink, kern: fontSize * 0.04)
-                let monoFont = UIFont.monospacedSystemFont(ofSize: fontSize * 0.86, weight: .regular)
-                let right = "\(aspectLabel)  \(params)"
+                if !subOverride.isEmpty {
+                    drawLeft(subOverride, x: border + dotR * 2 + fontSize * 0.45,
+                             y: dotCenterY + fontSize * 0.55,
+                             font: text.uiFont(size: fontSize * 0.78, weight: .regular),
+                             color: UIColor(white: 0.45, alpha: 1))
+                }
+                let monoFont = text.uiFont(size: fontSize * 0.86, weight: .regular)
+                let right = [aspectText, params].filter { !$0.isEmpty }.joined(separator: "  ")
                 let rw = (right as NSString).size(withAttributes: [.font: monoFont]).width
                 drawLeft(right, x: size.width - border - rw, y: dotCenterY - fontSize * 0.55,
                          font: monoFont, color: UIColor(white: 0.42, alpha: 1))
@@ -855,27 +966,27 @@ enum FrameRenderer {
                 orange.setFill()
                 ctx.cgContext.fillEllipse(in: CGRect(x: border, y: midY - dotR,
                                                      width: dotR * 2, height: dotR * 2))
-                let serifBase = UIFont.systemFont(ofSize: fontSize * 1.02, weight: .semibold)
-                let titleFont = UIFont(descriptor: serifBase.fontDescriptor.withDesign(.serif) ?? serifBase.fontDescriptor,
-                                       size: fontSize * 1.02)
-                drawLeft("HASSELBLAD  XPan", x: border + dotR * 2 + fontSize * 0.4,
+                let titleFont = text.fontChoice == "default"
+                    ? FrameTextSettings(fontChoice: "serif").uiFont(size: fontSize * 1.02, weight: .semibold)
+                    : text.uiFont(size: fontSize * 1.02, weight: .semibold)
+                drawLeft(brand("HASSELBLAD  XPan"), x: border + dotR * 2 + fontSize * 0.4,
                          y: midY - fontSize * 0.60, font: titleFont, color: ink, kern: fontSize * 0.10)
-                let monoFont = UIFont.monospacedSystemFont(ofSize: fontSize * 0.86, weight: .regular)
-                let right = "\(aspectLabel)  \(params)"
+                let monoFont = text.uiFont(size: fontSize * 0.86, weight: .regular)
+                let right = [aspectText, params].filter { !$0.isEmpty }.joined(separator: "  ")
                 let rw = (right as NSString).size(withAttributes: [.font: monoFont]).width
                 drawLeft(right, x: size.width - border - rw, y: midY - fontSize * 0.55,
                          font: monoFont, color: UIColor(white: 0.42, alpha: 1))
             case .afp:
                 // 新闻白边：顶带蓝字 AFP + 蓝线 + 日期，底带图说式参数
                 let blue = UIColor(red: 0.0, green: 0.34, blue: 0.66, alpha: 1)
-                let titleFont = UIFont.systemFont(ofSize: fontSize * 1.55, weight: .heavy)
-                drawLeft("AFP", x: border, y: topBand * 0.16, font: titleFont, color: blue,
+                let titleFont = text.uiFont(size: fontSize * 1.55, weight: .heavy)
+                drawLeft(brand("AFP"), x: border, y: topBand * 0.16, font: titleFont, color: blue,
                          kern: fontSize * 0.06)
-                let subFont = UIFont.systemFont(ofSize: fontSize * 0.92, weight: .semibold)
-                let afpW = ("AFP" as NSString).size(withAttributes: [.font: titleFont]).width
-                drawLeft("法新社 · 新闻纪实", x: border + afpW + fontSize * 0.7,
+                let subFont = text.uiFont(size: fontSize * 0.92, weight: .semibold)
+                let afpW = (brand("AFP") as NSString).size(withAttributes: [.font: titleFont]).width
+                drawLeft(subOverride.isEmpty ? "法新社 · 新闻纪实" : subOverride, x: border + afpW + fontSize * 0.7,
                          y: topBand * 0.16 + fontSize * 0.55, font: subFont, color: ink)
-                let monoFont = UIFont.monospacedSystemFont(ofSize: fontSize * 0.88, weight: .regular)
+                let monoFont = text.uiFont(size: fontSize * 0.88, weight: .regular)
                 let dw = (dateText as NSString).size(withAttributes: [.font: monoFont]).width
                 drawLeft(dateText, x: size.width - border - dw,
                          y: topBand * 0.16 + fontSize * 0.55, font: monoFont,
@@ -883,8 +994,8 @@ enum FrameRenderer {
                 blue.setFill()
                 ctx.fill(CGRect(x: border, y: topBand - max(4, w * 0.007),
                                 width: w, height: max(4, w * 0.007)))
-                let capFont = UIFont.systemFont(ofSize: fontSize * 0.92, weight: .regular)
-                drawSides(left: "\(modeName.isEmpty ? "法新社" : modeName) · \(aspectLabel)",
+                let capFont = text.uiFont(size: fontSize * 0.92, weight: .regular)
+                drawSides(left: subOverride.isEmpty ? "\(modeName.isEmpty ? "法新社" : modeName)\(aspectText.isEmpty ? "" : " · \(aspectText)")" : subOverride,
                           right: params, y: stripTop + bottom * 0.34,
                           font: capFont, leftColor: ink,
                           rightColor: UIColor(white: 0.42, alpha: 1))
@@ -894,15 +1005,15 @@ enum FrameRenderer {
                 let silver = UIColor(white: 0.62, alpha: 1)
                 red.setFill()
                 ctx.fill(CGRect(x: 0, y: stripTop, width: size.width, height: max(3, w * 0.005)))
-                let titleFont = UIFont.systemFont(ofSize: fontSize * 1.12, weight: .heavy)
+                let titleFont = text.uiFont(size: fontSize * 1.12, weight: .heavy)
                 let midY = stripTop + bottom * 0.52
-                drawLeft("FUJIFILM", x: border, y: midY - fontSize * 0.62,
+                drawLeft(brand("FUJIFILM"), x: border, y: midY - fontSize * 0.62,
                          font: titleFont, color: red, kern: fontSize * 0.10)
-                let subFont = UIFont.systemFont(ofSize: fontSize * 0.78, weight: .medium)
-                drawLeft("FILM SIMULATION", x: border, y: midY + fontSize * 0.55,
+                let subFont = text.uiFont(size: fontSize * 0.78, weight: .medium)
+                drawLeft(subOverride.isEmpty ? "FILM SIMULATION" : subOverride, x: border, y: midY + fontSize * 0.55,
                          font: subFont, color: silver, kern: fontSize * 0.14)
-                let monoFont = UIFont.monospacedSystemFont(ofSize: fontSize * 0.86, weight: .regular)
-                let right = "\(aspectLabel)  \(params)"
+                let monoFont = text.uiFont(size: fontSize * 0.86, weight: .regular)
+                let right = [aspectText, params].filter { !$0.isEmpty }.joined(separator: "  ")
                 let rw = (right as NSString).size(withAttributes: [.font: monoFont]).width
                 drawLeft(right, x: size.width - border - rw, y: midY - fontSize * 0.55,
                          font: monoFont, color: UIColor(white: 0.38, alpha: 1))
@@ -911,21 +1022,21 @@ enum FrameRenderer {
             case .kodakMarkTL, .kodakMarkBL:
                 // 无边框，标志直接印于画面内（左上/左下），下方小字参数
                 let yellow = UIColor(red: 1.0, green: 0.78, blue: 0.05, alpha: 1)
-                let titleFont = UIFont.systemFont(ofSize: fontSize * 1.25, weight: .heavy)
-                let monoFont = UIFont.monospacedSystemFont(ofSize: fontSize * 0.82, weight: .medium)
+                let titleFont = text.uiFont(size: fontSize * 1.25, weight: .heavy)
+                let monoFont = text.uiFont(size: fontSize * 0.82, weight: .medium)
                 let inset = w * 0.035
                 let titleY = style == .kodakMarkTL ? inset : size.height - inset - fontSize * 2.6
                 ctx.cgContext.setShadow(offset: CGSize(width: 0, height: 2), blur: 6,
                                         color: UIColor.black.withAlphaComponent(0.65).cgColor)
-                drawLeft("KODAK", x: inset, y: titleY, font: titleFont, color: yellow,
+                drawLeft(brand("KODAK"), x: inset, y: titleY, font: titleFont, color: yellow,
                          kern: fontSize * 0.08)
                 drawLeft(params, x: inset, y: titleY + fontSize * 1.55, font: monoFont,
                          color: UIColor.white.withAlphaComponent(0.92))
                 ctx.cgContext.setShadow(offset: .zero, blur: 0, color: nil)
             case .classic:
-                let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
+                let font = text.uiFont(size: fontSize, weight: .medium)
                 let y = stripTop + (bottom - fontSize) / 2.2
-                drawSides(left: "X相机 · \(aspectLabel)", right: params, y: y,
+                drawSides(left: brand("X相机") + (aspectText.isEmpty ? "" : " · \(aspectText)"), right: params, y: y,
                           font: font, leftColor: ink, rightColor: ink)
             case .noel:
                 let radius = max(4, w * 0.008)
@@ -942,23 +1053,23 @@ enum FrameRenderer {
                     x += spacing
                     index += 1
                 }
-                let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
+                let font = text.uiFont(size: fontSize, weight: .medium)
                 let y = stripTop + bottom * 0.48
-                drawSides(left: "X相机 · \(aspectLabel)", right: params, y: y,
+                drawSides(left: brand("X相机") + (aspectText.isEmpty ? "" : " · \(aspectText)"), right: params, y: y,
                           font: font, leftColor: red, rightColor: ink)
             case .params:
-                let font = UIFont.monospacedSystemFont(ofSize: fontSize * 0.92, weight: .medium)
+                let font = text.uiFont(size: fontSize * 0.92, weight: .medium)
                 let orange = UIColor(red: 1.0, green: 0.55, blue: 0.10, alpha: 1)
                 let y = stripTop + (bottom - fontSize) / 2.2
-                drawSides(left: "X CAMERA", right: params, y: y,
+                drawSides(left: brand("X CAMERA"), right: params, y: y,
                           font: font, leftColor: orange, rightColor: .white)
-                drawCentered(aspectLabel, y: y, font: font, color: UIColor(white: 0.65, alpha: 1))
+                drawCentered(aspectText, y: y, font: font, color: UIColor(white: 0.65, alpha: 1))
             case .luna:
-                let titleFont = UIFont.systemFont(ofSize: fontSize * 1.35, weight: .semibold)
-                drawCentered("X CAMERA", y: stripTop + bottom * 0.16,
+                let titleFont = text.uiFont(size: fontSize * 1.35, weight: .semibold)
+                drawCentered(brand("X CAMERA"), y: stripTop + bottom * 0.16,
                              font: titleFont, color: .white, kern: fontSize * 0.35)
-                let subFont = UIFont.systemFont(ofSize: fontSize * 0.8, weight: .regular)
-                drawCentered("\(aspectLabel)  ·  \(params)", y: stripTop + bottom * 0.58,
+                let subFont = text.uiFont(size: fontSize * 0.8, weight: .regular)
+                drawCentered(subOverride.isEmpty ? [aspectText, params].filter { !$0.isEmpty }.joined(separator: "  ·  ") : subOverride, y: stripTop + bottom * 0.58,
                              font: subFont, color: UIColor(white: 0.7, alpha: 1), kern: fontSize * 0.06)
             case .none:
                 break
