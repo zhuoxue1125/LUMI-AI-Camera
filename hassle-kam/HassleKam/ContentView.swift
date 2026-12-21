@@ -1055,62 +1055,6 @@ struct BodyIllustration: View {
     }
 }
 
-// MARK: - Splash
-
-struct SplashView: View {
-    @State private var sweep: CGFloat = -1.2
-    @State private var lineWidth: CGFloat = 0
-    @State private var subOpacity: Double = 0
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            VStack(spacing: 18) {
-                metalText("X", size: 118, weight: .bold, design: .serif, tracking: 0)
-                metalText("X 相 机", size: 27, weight: .semibold, design: .default, tracking: 9)
-                Rectangle()
-                    .fill(LinearGradient(colors: [.clear, Color(hk: 0xFF6A00), .clear],
-                                         startPoint: .leading, endPoint: .trailing))
-                    .frame(width: lineWidth, height: 1.2)
-                Text("柯达 · 徕卡 · 哈苏 · 法新社 · 富士")
-                    .font(.system(size: 11, weight: .medium))
-                    .tracking(5)
-                    .foregroundColor(Color.white.opacity(0.55))
-                    .opacity(subOpacity)
-            }
-        }
-        .onAppear {
-            withAnimation(.easeInOut(duration: 1.25)) { sweep = 1.2 }
-            withAnimation(.easeOut(duration: 0.9).delay(0.35)) { lineWidth = 190 }
-            withAnimation(.easeIn(duration: 0.6).delay(0.75)) { subOpacity = 1 }
-        }
-    }
-    /// Metallic lettering with a light sweep passing across (gradient mask).
-    private func metalText(_ s: String, size: CGFloat, weight: Font.Weight,
-                           design: Font.Design, tracking: CGFloat) -> some View {
-        Text(s)
-            .font(.system(size: size, weight: weight, design: design))
-            .tracking(tracking)
-            .foregroundColor(Color(hk: 0x2A2B2D))
-            .overlay(
-                GeometryReader { geo in
-                    LinearGradient(
-                        colors: [Color(hk: 0x55575A), Color(hk: 0xF2F3F4), Color.white,
-                                 Color(hk: 0x9A9D9F), Color(hk: 0x3A3C3E)],
-                        startPoint: .leading, endPoint: .trailing
-                    )
-                    .frame(width: geo.size.width * 1.6)
-                    .offset(x: sweep * geo.size.width)
-                    .mask(
-                        Text(s)
-                            .font(.system(size: size, weight: weight, design: design))
-                            .tracking(tracking)
-                            .frame(width: geo.size.width, height: geo.size.height)
-                    )
-                }
-            )
-    }
-}
-
 // MARK: - Main view
 
 struct ContentView: View {
@@ -1119,8 +1063,8 @@ struct ContentView: View {
     @StateObject private var volumeMonitor = VolumeShutterMonitor()
     @StateObject private var motionOrientation = MotionOrientationMonitor()
 
-    private enum Phase { case splash, picker, camera }
-    @State private var phase: Phase = .splash
+    private enum Phase { case picker, camera }
+    @State private var phase: Phase = .camera  // 启动直接进取景，无开屏动画
 
     // 当前机身模式 + 该模式独立设置（每模式一份 ModeSettings，UserDefaults 按模式存）
     @AppStorage("xcam.currentMode") private var currentModeKey = "kodak"
@@ -1172,7 +1116,6 @@ struct ContentView: View {
     @State private var intervalSeconds = 5
     @State private var manualFocusOn = false
     @State private var manualFocusValue = 0.5
-    @State private var splashToken = 0
     @State private var deviceOrientation: UIDeviceOrientation = .portrait
     @State private var interfaceIsLandscape = false
     /// 横屏布局：设备横握或界面已横屏都走左取景右控制列
@@ -1236,9 +1179,6 @@ struct ContentView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             switch phase {
-            case .splash:
-                SplashView().id(splashToken)
-                    .transition(.opacity)
             case .picker:
                 pickerView.transition(.opacity)
             case .camera:
@@ -1255,11 +1195,7 @@ struct ContentView: View {
             applyStoredConfig()
             camera.start()
             volumeMonitor.enabled = volumeShutter
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                if phase == .splash {
-                    withAnimation(.easeInOut(duration: 0.45)) { phase = .picker }
-                }
-            }
+            if showLevel { level.start() }
         }
         .onChange(of: motionOrientation.orientation) { o in
             // 加速度计方向：旋转锁定下同样生效，横屏时文字图标手动跟随旋转
@@ -1484,16 +1420,6 @@ struct ContentView: View {
 
     private func finishDevelop() {
         withAnimation(.easeInOut(duration: 0.3)) { showDevelop = false }
-    }
-
-    private func replaySplash() {
-        splashToken += 1
-        withAnimation(.easeInOut(duration: 0.35)) { phase = .splash }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-            if phase == .splash {
-                withAnimation(.easeInOut(duration: 0.45)) { phase = .camera }
-            }
-        }
     }
 
     // MARK: - Picker（五机身卡 + 拍摄模式）
