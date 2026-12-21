@@ -6,6 +6,7 @@ import UIKit
 // MARK: - 画幅 / 机身主题 / 拍摄模式 / 相框
 
 enum AspectMode: String, CaseIterable, Identifiable {
+    case portrait34 = "3:4"
     case xpan = "XPAN 65:24"
     case x2d = "4:3"
     case wide = "16:9"
@@ -14,6 +15,7 @@ enum AspectMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var ratio: CGFloat { // width / height
         switch self {
+        case .portrait34: return 3.0 / 4.0
         case .xpan: return 65.0 / 24.0
         case .x2d: return 4.0 / 3.0
         case .wide: return 16.0 / 9.0
@@ -24,6 +26,7 @@ enum AspectMode: String, CaseIterable, Identifiable {
     /// 持久化键（与 rawValue 解耦，改显示名不丢设置）
     var storageKey: String {
         switch self {
+        case .portrait34: return "portrait34"
         case .xpan: return "xpan"
         case .x2d: return "x2d"
         case .wide: return "wide"
@@ -36,9 +39,9 @@ enum AspectMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// X相机四机身模式：柯达 / 徕卡 / 哈苏 / 法新社，各自独立预设（LUT、画幅、边框、EV、颗粒…）。
+/// X相机五机身皮肤：柯达 / 徕卡 / 哈苏 / 法新社 / 富士，各自独立预设（LUT、画幅、边框、EV、颗粒…）。
 enum XCamMode: String, CaseIterable, Identifiable {
-    case kodak, leica, hassel, afp
+    case kodak, leica, hassel, afp, fuji
     var id: String { rawValue }
 
     var name: String {
@@ -47,6 +50,7 @@ enum XCamMode: String, CaseIterable, Identifiable {
         case .leica: return "徕卡"
         case .hassel: return "哈苏"
         case .afp: return "法新社"
+        case .fuji: return "富士"
         }
     }
     var englishName: String {
@@ -55,6 +59,7 @@ enum XCamMode: String, CaseIterable, Identifiable {
         case .leica: return "LEICA"
         case .hassel: return "HASSELBLAD"
         case .afp: return "AFP"
+        case .fuji: return "FUJIFILM"
         }
     }
     var tagline: String {
@@ -63,6 +68,7 @@ enum XCamMode: String, CaseIterable, Identifiable {
         case .leica: return "M9 · 高对比街头"
         case .hassel: return "XPan Chrome · 65:24 宽幅"
         case .afp: return "强红 · 新闻纪实"
+        case .fuji: return "经典负片 · 胶片模拟"
         }
     }
     var desc: String {
@@ -71,6 +77,7 @@ enum XCamMode: String, CaseIterable, Identifiable {
         case .leica: return "Leica M9 LUT + 高对比，清脆快门声"
         case .hassel: return "XPan Chrome LUT + 65:24 宽幅，反光板快门声"
         case .afp: return "AFP 强红 LUT（红留色、其余压灰）+ 新闻白边"
+        case .fuji: return "胶片模拟（经典负片/Velvia/ETERNA 等）+ 红银机身"
         }
     }
     /// 内置 LUT 键（XCamAssets）与显示名
@@ -81,6 +88,7 @@ enum XCamMode: String, CaseIterable, Identifiable {
         case .leica: return "Leica M9"
         case .hassel: return "XPan Chrome"
         case .afp: return "AFP 强红"
+        case .fuji: return "经典负片"
         }
     }
     /// LUT 之后的模式色彩微调 + 暗角（颗粒由独立开关/强度控制，见 ModeSettings）
@@ -102,10 +110,16 @@ enum XCamMode: String, CaseIterable, Identifiable {
             return FilmPreset(id: "xcam_afp", name: "法新社 · 强红", saturation: 1.08,
                               contrast: 1.08, temperature: 6450, tint: 0,
                               vibrance: 0.05, vignette: 0.08)
+        case .fuji:
+            // 富士无内置 .cube（分享文件夹未含富士 cube），以胶片模拟参数链为色彩核心：
+            // 经典负片取向——青绿阴影、克制饱和、硬调对比。
+            return FilmPreset(id: "xcam_fuji", name: "富士 · 经典负片", saturation: 1.04,
+                              contrast: 1.09, brightness: -0.01, temperature: 6300, tint: -7,
+                              vibrance: 0.10, fade: 0.02, vignette: 0.14)
         }
     }
     var builtinLUT: CubeLUT? { Self.builtinLUTs[rawValue] }
-    /// 四条内置 LUT 只解码一次（17 点，预览/成片共用同一份 CIColorCube 数据）
+    /// 内置 LUT 只解码一次（富士无 cube，builtinLUT 为 nil，走胶片模拟参数链）（17 点，预览/成片共用同一份 CIColorCube 数据）
     static let builtinLUTs: [String: CubeLUT] = {
         var dict: [String: CubeLUT] = [:]
         for mode in XCamMode.allCases {
@@ -195,6 +209,35 @@ enum XCamMode: String, CaseIterable, Identifiable {
                 FilmPreset(id: "xcam_a_redgreen", name: "法新社-强红墨绿", saturation: 1.22, contrast: 1.16,
                            temperature: 6200, tint: -8, vibrance: 0.18, grain: 0.035, vignette: 0.22),
             ]
+        case .fuji:
+            // 富士胶片模拟（参数链近似，非官方模拟数据）
+            return [
+                FilmPreset(id: "xcam_f_classicneg", name: "经典负片", saturation: 1.04, contrast: 1.09,
+                           brightness: -0.01, temperature: 6300, tint: -7, vibrance: 0.10,
+                           fade: 0.02, grain: 0.045, vignette: 0.14),
+                FilmPreset(id: "xcam_f_classicchrome", name: "经典正片", saturation: 0.88, contrast: 1.06,
+                           temperature: 6400, tint: -3, vibrance: 0.04, fade: 0.03,
+                           grain: 0.04, vignette: 0.16),
+                FilmPreset(id: "xcam_f_velvia", name: "鲜艳 Velvia", saturation: 1.36, contrast: 1.15,
+                           temperature: 6050, tint: -2, vibrance: 0.42, grain: 0.02, vignette: 0.16),
+                FilmPreset(id: "xcam_f_provia", name: "标准 Provia", saturation: 1.12, contrast: 1.04,
+                           temperature: 6450, tint: -3, vibrance: 0.18, grain: 0.03, vignette: 0.10),
+                FilmPreset(id: "xcam_f_astia", name: "柔和 Astia", saturation: 1.02, contrast: 0.96,
+                           brightness: 0.015, temperature: 6550, tint: 2, vibrance: 0.10,
+                           grain: 0.03, vignette: 0.10),
+                FilmPreset(id: "xcam_f_pronegstd", name: "PRO Neg. Std", saturation: 0.96, contrast: 0.97,
+                           brightness: 0.01, temperature: 6500, tint: 1, vibrance: 0.06,
+                           grain: 0.035, vignette: 0.08),
+                FilmPreset(id: "xcam_f_proneghi", name: "PRO Neg. Hi", saturation: 1.00, contrast: 1.06,
+                           temperature: 6420, tint: 0, vibrance: 0.08, grain: 0.035, vignette: 0.12),
+                FilmPreset(id: "xcam_f_eterna", name: "ETERNA 电影", saturation: 0.82, contrast: 0.92,
+                           brightness: 0.02, temperature: 6350, tint: -5, fade: 0.05,
+                           grain: 0.04, vignette: 0.12),
+                FilmPreset(id: "xcam_f_bleach", name: "漂白 Bleach", saturation: 0.62, contrast: 1.22,
+                           temperature: 6250, tint: -4, grain: 0.05, vignette: 0.22),
+                FilmPreset(id: "xcam_f_acros", name: "ACROS 黑白", contrast: 1.18, mono: true,
+                           grain: 0.05, vignette: 0.24),
+            ]
         }
     }
 
@@ -203,12 +246,12 @@ enum XCamMode: String, CaseIterable, Identifiable {
         switch self {
         case .kodak:
             return ModeSettings(lutChoice: "builtin:kodak", presetId: "", lutIntensity: 1.0,
-                                aspectKey: AspectMode.film32.storageKey, frameKey: FrameStyle.kodak.storageKey,
+                                aspectKey: AspectMode.portrait34.storageKey, frameKey: FrameStyle.kodak.storageKey,
                                 frameOn: true, evBias: 0, grainOn: true, grainAmount: 0.05,
                                 shootModeKey: "normal")
         case .leica:
             return ModeSettings(lutChoice: "builtin:leica", presetId: "", lutIntensity: 1.0,
-                                aspectKey: AspectMode.film32.storageKey, frameKey: FrameStyle.leica.storageKey,
+                                aspectKey: AspectMode.portrait34.storageKey, frameKey: FrameStyle.leica.storageKey,
                                 frameOn: true, evBias: 0, grainOn: true, grainAmount: 0.03,
                                 shootModeKey: "normal")
         case .hassel:
@@ -218,9 +261,14 @@ enum XCamMode: String, CaseIterable, Identifiable {
                                 shootModeKey: "normal")
         case .afp:
             return ModeSettings(lutChoice: "builtin:afp", presetId: "", lutIntensity: 1.0,
-                                aspectKey: AspectMode.film32.storageKey, frameKey: FrameStyle.afp.storageKey,
+                                aspectKey: AspectMode.portrait34.storageKey, frameKey: FrameStyle.afp.storageKey,
                                 frameOn: true, evBias: 0, grainOn: false, grainAmount: 0.015,
                                 shootModeKey: "fast")
+        case .fuji:
+            return ModeSettings(lutChoice: "none", presetId: "xcam_f_classicneg", lutIntensity: 1.0,
+                                aspectKey: AspectMode.portrait34.storageKey, frameKey: FrameStyle.fuji.storageKey,
+                                frameOn: true, evBias: 0, grainOn: true, grainAmount: 0.045,
+                                shootModeKey: "normal")
         }
     }
 }
@@ -305,7 +353,7 @@ enum ShootMode: String, CaseIterable, Identifiable {
 }
 
 enum FrameStyle: String, CaseIterable, Identifiable {
-    case none, kodak, leica, hasselWide, afp, kodakMarkTL, kodakMarkBL, classic, params, luna, noel
+    case none, kodak, leica, hasselWide, afp, fuji, kodakMarkTL, kodakMarkBL, classic, params, luna, noel
     var id: String { rawValue }
     var name: String {
         switch self {
@@ -314,6 +362,7 @@ enum FrameStyle: String, CaseIterable, Identifiable {
         case .leica: return "徕卡白框"
         case .hasselWide: return "哈苏宽幅框"
         case .afp: return "法新社新闻边"
+        case .fuji: return "富士红银框"
         case .kodakMarkTL: return "KODAK标志·左上"
         case .kodakMarkBL: return "KODAK标志·左下"
         case .classic: return "经典白框"
@@ -412,7 +461,7 @@ struct FilmPreset: Identifiable, Equatable, Codable {
 }
 
 extension FilmPreset {
-    /// 按 id 查预设：四模式系列滤镜 + 通用胶片预设（自定义滤镜由 UI 层先查）。
+    /// 按 id 查预设：五模式系列滤镜 + 通用胶片预设（自定义滤镜由 UI 层先查）。
     static func lookup(id: String) -> FilmPreset? {
         for mode in XCamMode.allCases {
             if let hit = mode.seriesPresets.first(where: { $0.id == id }) { return hit }
@@ -693,6 +742,9 @@ enum FrameRenderer {
         case .afp:
             border = w * 0.045; topBand = w * 0.115; bottom = w * 0.12
             background = .white
+        case .fuji:
+            border = w * 0.05; topBand = border; bottom = w * 0.15
+            background = UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1)
         case .kodakMarkTL, .kodakMarkBL:
             border = 0; topBand = 0; bottom = 0; background = .black
         case .classic, .noel:
@@ -836,6 +888,26 @@ enum FrameRenderer {
                           right: params, y: stripTop + bottom * 0.34,
                           font: capFont, leftColor: ink,
                           rightColor: UIColor(white: 0.42, alpha: 1))
+            case .fuji:
+                // 红银框：银白底 + 红色 FUJIFILM 刻字 + 参数条
+                let red = UIColor(red: 0.85, green: 0.05, blue: 0.10, alpha: 1)
+                let silver = UIColor(white: 0.62, alpha: 1)
+                red.setFill()
+                ctx.fill(CGRect(x: 0, y: stripTop, width: size.width, height: max(3, w * 0.005)))
+                let titleFont = UIFont.systemFont(ofSize: fontSize * 1.12, weight: .heavy)
+                let midY = stripTop + bottom * 0.52
+                drawLeft("FUJIFILM", x: border, y: midY - fontSize * 0.62,
+                         font: titleFont, color: red, kern: fontSize * 0.10)
+                let subFont = UIFont.systemFont(ofSize: fontSize * 0.78, weight: .medium)
+                drawLeft("FILM SIMULATION", x: border, y: midY + fontSize * 0.55,
+                         font: subFont, color: silver, kern: fontSize * 0.14)
+                let monoFont = UIFont.monospacedSystemFont(ofSize: fontSize * 0.86, weight: .regular)
+                let right = "\(aspectLabel)  \(params)"
+                let rw = (right as NSString).size(withAttributes: [.font: monoFont]).width
+                drawLeft(right, x: size.width - border - rw, y: midY - fontSize * 0.55,
+                         font: monoFont, color: UIColor(white: 0.38, alpha: 1))
+                drawLeft(dateText, x: size.width - border - (dateText as NSString).size(withAttributes: [.font: monoFont]).width,
+                         y: midY + fontSize * 0.55, font: monoFont, color: silver)
             case .kodakMarkTL, .kodakMarkBL:
                 // 无边框，标志直接印于画面内（左上/左下），下方小字参数
                 let yellow = UIColor(red: 1.0, green: 0.78, blue: 0.05, alpha: 1)

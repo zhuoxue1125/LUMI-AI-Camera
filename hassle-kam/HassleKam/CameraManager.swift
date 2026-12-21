@@ -30,6 +30,9 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var developToken = 0
     @Published var supportsProRAW = false
     @Published var intervalRemaining = 0
+    /// 对焦距离估算文本（由 lensPosition 近似换算，仅供参数条显示）
+    @Published var focusDistanceText = "--m"
+    @Published var zoomFactor: CGFloat = 1
 
     // MARK: UI 写入的拍摄参数
     var preset: FilmPreset = FilmPreset.all[0]
@@ -301,6 +304,20 @@ final class CameraManager: NSObject, ObservableObject {
 
     func toggleFlash() {
         flashOn.toggle()
+    }
+
+    /// 数字变焦（焦段刻度 70/131/25× 用；上限取设备 maxAvailableVideoZoomFactor 与 25 的较小值）。
+    func setZoom(_ factor: CGFloat) {
+        zoomFactor = factor
+        guard let dev = device else { return }
+        sessionQueue.async {
+            do {
+                try dev.lockForConfiguration()
+                let cap = min(dev.maxAvailableVideoZoomFactor, 25)
+                dev.videoZoomFactor = min(max(factor, 1), cap)
+                dev.unlockForConfiguration()
+            } catch {}
+        }
     }
 
     // MARK: - 忙碌状态
@@ -1161,9 +1178,15 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             if t - self.lastHistogramTime > 0.5 {
                 self.lastHistogramTime = t
                 self.histogram = self.computeHistogram(img)
-                if !self.manualExposure, let dev = self.device {
-                    self.iso = dev.iso
-                    self.shutterSeconds = CMTimeGetSeconds(dev.exposureDuration)
+                if let dev = self.device {
+                    if !self.manualExposure {
+                        self.iso = dev.iso
+                        self.shutterSeconds = CMTimeGetSeconds(dev.exposureDuration)
+                    }
+                    // lensPosition 0=最近 1=无穷远，粗换算成米（显示用，非测距）
+                    let pos = Double(dev.lensPosition)
+                    let meters = pos > 0.97 ? 13.05 : min(13.05, 0.14 / max(0.02, 1.0 - pos))
+                    self.focusDistanceText = String(format: "%.2fm", meters)
                 }
             }
             if self.showZebra { img = self.applyZebra(to: img) }

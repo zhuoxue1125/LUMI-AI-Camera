@@ -28,7 +28,7 @@ enum XCamAssets {
         return (17, floats.withUnsafeBufferPointer { Data(buffer: $0) })
     }
 
-    /// 模式快门声 wav 数据（法新社借用徕卡声）。
+    /// 模式快门声 wav 数据（法新社/富士借用徕卡声）。
     static func shutterWAV(key: String) -> Data? {
         let b64: String
         switch key {
@@ -36,6 +36,7 @@ enum XCamAssets {
         case "leica": b64 = wav_leica
         case "hassel": b64 = wav_hassel
         case "afp": b64 = wav_leica
+        case "fuji": b64 = wav_leica
         default: return nil
         }
         return Data(base64Encoded: b64)
