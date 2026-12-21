@@ -5373,7 +5373,7 @@ enum PhotoEditEngine {
             if let n = mono.outputImage {
                 let alpha = CIFilter(name: "CIColorMatrix")!
                 alpha.setValue(n, forKey: kCIInputImageKey)
-                alpha.setValue(CIVector(x: 0, y: 0, z: 0, w: CGFloat(min(0.5, p.grain * 2.2)))), forKey: "inputAVector")
+                alpha.setValue(CIVector(x: 0, y: 0, z: 0, w: CGFloat(min(0.5, p.grain * 2.2))), forKey: "inputAVector")
                 if let na = alpha.outputImage {
                     let over = CIFilter(name: "CIOverlayBlendMode")!
                     over.setValue(na, forKey: kCIInputImageKey)
