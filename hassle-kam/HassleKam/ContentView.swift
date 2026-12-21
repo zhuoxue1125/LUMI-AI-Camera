@@ -1719,14 +1719,14 @@ struct ContentView: View {
         } label: {
             HStack(spacing: 3) {
                 if let systemImage {
-                    Image(systemName: systemImage).font(.system(size: 11, weight: .semibold))
+                    Image(systemName: systemImage).font(.system(size: 13, weight: .semibold))
                 }
                 if !label.isEmpty {
-                    Text(label).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                    Text(label).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 }
             }
             .foregroundColor(active ? Color.black.opacity(0.85) : .white)
-            .padding(.horizontal, 10).padding(.vertical, 6)
+            .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Capsule().fill(active
                 ? LinearGradient(colors: [palette.accent, palette.accent.opacity(0.82)],
                                  startPoint: .top, endPoint: .bottom)
@@ -2138,13 +2138,13 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 Button {
                     UISelectionFeedbackGenerator().selectionChanged()
-                    showSettings = true
+                    showFramePicker = true
                 } label: {
                     VStack(spacing: 3) {
-                        Image(systemName: "gearshape.fill")
+                        Image(systemName: "rectangle.inset.filled")
                             .font(.system(size: 16))
                             .foregroundColor(palette.bodyText)
-                        EngravedLabel(text: "设置", size: 8, color: palette.dimText, tracking: 1.8)
+                        EngravedLabel(text: "边框", size: 8, color: palette.dimText, tracking: 1.8)
                     }
                     .frame(width: 40, height: 50)
                 }
@@ -2180,13 +2180,13 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 Button {
                     UISelectionFeedbackGenerator().selectionChanged()
-                    showFramePicker = true
+                    showSettings = true
                 } label: {
                     VStack(spacing: 3) {
-                        Image(systemName: "rectangle.inset.filled")
+                        Image(systemName: "gearshape.fill")
                             .font(.system(size: 16))
                             .foregroundColor(palette.bodyText)
-                        EngravedLabel(text: "边框", size: 8, color: palette.dimText, tracking: 1.8)
+                        EngravedLabel(text: "设置", size: 8, color: palette.dimText, tracking: 1.8)
                     }
                     .frame(width: 44, height: 50)
                 }
@@ -3274,7 +3274,7 @@ struct ContentView: View {
 }
 
 
-// MARK: - 边框文字设置（集中在右下「边框」弹窗内）
+// MARK: - 边框文字设置（集中在左下「边框」弹窗内）
 
 struct FrameTextSettingsView: View {
     let palette: HKPalette
@@ -3440,7 +3440,7 @@ struct SettingsSheet: View {
 
                     sectionTitle("拍摄 CAPTURE")
                     EngravedToggle(title: "快门声", isOn: $shutterSoundOn, palette: palette)
-                    Text("各品牌相机快门声，点选即试听，与专业面板同步；关闭后不播放（系统支持时同时抑制系统快门声）。边框选择与边框文字在取景界面右下「边框」里。")
+                    Text("各品牌相机快门声，点选即试听，与专业面板同步；关闭后不播放（系统支持时同时抑制系统快门声）。边框选择与边框文字在取景界面左下「边框」里。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)],
                               alignment: .leading, spacing: 8) {
