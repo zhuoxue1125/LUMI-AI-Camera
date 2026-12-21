@@ -3249,7 +3249,10 @@ struct DevelopingCard: View {
         switch mode {
         case .kodak: return "D-76显影 · 停显 · 定影 · 水洗"
         case .leica: return "旁轴取景 · 光圈曝光 · 色彩还原"
-        case .hassel: return "光圈收束 · 镜间快门 · 光学解析"
+        case .hassel:
+            if progress < 0.55 { return "光圈收束 · 镜间快门 · 光学解析" }
+            if progress < 0.75 { return "光圈收束 · 镜间快门 · 光学解析" }
+            return "光圈收束 · 镜间快门 · 光学解析"
         case .afp: return "SATELLITE LINK · 色彩还原 · 高保真输出"
         case .fuji: return "色彩科学 · 颗粒还原 · 经典负片"
         }
@@ -3388,8 +3391,28 @@ struct DevelopingCard: View {
             }
             .allowsHitTesting(false)
         case .hassel:
-            // 光圈叶片圆环收缩 + 刻度环，照片随光圈收束浮现
-            Color.black.opacity(0.55 * (1 - progress))
+            // 暗场 + 圆形光孔浮现：叶片收束→镜间快门→光孔扩散照片浮现
+            GeometryReader { geo in
+                let reveal = hasselReveal(progress)
+                let maxR = hypot(geo.size.width, geo.size.height) / 2
+                let holeR = maxR * CGFloat(0.18 + 0.82 * reveal)
+                Path { path in
+                    path.addRect(CGRect(origin: .zero, size: geo.size))
+                    path.addEllipse(in: CGRect(x: geo.size.width / 2 - holeR,
+                                               y: geo.size.height / 2 - holeR,
+                                               width: holeR * 2, height: holeR * 2))
+                }
+                .fill(Color.black.opacity(0.62 * (1 - reveal * 0.85)),
+                      style: FillStyle(eoFill: true))
+                // 光孔边缘暖光晕
+                Circle()
+                    .stroke(Color(hk: 0xFF6A00).opacity(0.35 * (1 - reveal)),
+                            lineWidth: 10)
+                    .frame(width: holeR * 2, height: holeR * 2)
+                    .blur(radius: 8)
+                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+            }
+            .allowsHitTesting(false)
             apertureRing
         case .afp:
             // 深蓝负片，横扫描线自上而下显影
@@ -3442,32 +3465,119 @@ struct DevelopingCard: View {
         .clipped()
     }
 
+    /// 哈苏显影节奏：0-0.55 叶片收束，0.55-0.72 镜间快门停顿，0.72-1 张开浮现
+    private func hasselReveal(_ p: Double) -> Double {
+        if p < 0.72 { return 0 }
+        let t = min(1, (p - 0.72) / 0.28)
+        return t * t * (3 - 2 * t)
+    }
+    private func hasselOpening(_ p: Double) -> Double {
+        // 开口半径比（相对外环）：1 -> 0.34 收束，停顿，再张开到 1.15 淡出
+        if p < 0.55 {
+            let t = p / 0.55
+            let e = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+            return 1 - 0.66 * e
+        }
+        if p < 0.72 { return 0.34 }
+        let t = min(1, (p - 0.72) / 0.28)
+        let e = 1 - pow(1 - t, 3)
+        return 0.34 + 0.81 * e
+    }
+    private var hasselFStop: String {
+        let stops = ["2.8", "4", "5.6", "8", "11", "16"]
+        let idx = min(stops.count - 1, Int(progress / 0.72 * Double(stops.count)))
+        return progress >= 0.72 ? "16" : stops[idx]
+    }
+
     private var apertureRing: some View {
         GeometryReader { geo in
-            let d = min(geo.size.width, geo.size.height) * 0.78
+            let d = min(geo.size.width, geo.size.height) * 0.86
+            let opening = hasselOpening(progress)
+            let fade = progress < 0.9 ? 1.0 : max(0, 1 - (progress - 0.9) / 0.1)
             ZStack {
-                // 刻度环
-                ForEach(0..<48, id: \.self) { i in
-                    Rectangle()
-                        .fill(Color.white.opacity(i % 4 == 0 ? 0.85 : 0.4))
-                        .frame(width: 1.2, height: i % 4 == 0 ? 10 : 5)
-                        .offset(y: -d / 2)
-                        .rotationEffect(.degrees(Double(i) * 7.5))
+                Canvas { ctx, size in
+                    let c = CGPoint(x: size.width / 2, y: size.height / 2)
+                    let outerR = d / 2
+                    let openR = outerR * 0.92 * CGFloat(opening)
+                    let blades = 9
+                    let rot = -0.35 + 0.55 * (1 - opening) + progress * 0.12
+                    // 叶片：每片为开口弦边到外环弧的曲边扇形，金属深灰渐变+橙色刃口
+                    for i in 0..<blades {
+                        let a0 = rot + Double(i) / Double(blades) * 2 * .pi
+                        let a1 = rot + Double(i + 1) / Double(blades) * 2 * .pi
+                        // 弦边两端点（开口多边形顶点，带切向偏移形成叶片弯曲感）
+                        let v0 = CGPoint(x: c.x + openR * CGFloat(cos(a0)),
+                                         y: c.y + openR * CGFloat(sin(a0)))
+                        let v1 = CGPoint(x: c.x + openR * CGFloat(cos(a1)),
+                                         y: c.y + openR * CGFloat(sin(a1)))
+                        let midA = (a0 + a1) / 2
+                        let ctrl = CGPoint(x: c.x + openR * 1.18 * CGFloat(cos(midA)),
+                                           y: c.y + openR * 1.18 * CGFloat(sin(midA)))
+                        var blade = Path()
+                        blade.move(to: v0)
+                        blade.addQuadCurve(to: v1, control: ctrl)
+                        // 沿外环弧回卷（叶片根部藏到环下）
+                        let arcEnd = a1 + 0.9
+                        blade.addLine(to: CGPoint(x: c.x + outerR * CGFloat(cos(arcEnd)),
+                                                  y: c.y + outerR * CGFloat(sin(arcEnd))))
+                        blade.addArc(center: c, radius: outerR,
+                                     startAngle: .radians(arcEnd),
+                                     endAngle: .radians(a0 + 0.9), clockwise: true)
+                        blade.closeSubpath()
+                        let shade = 0.10 + 0.05 * Double(i % 3)
+                        ctx.fill(blade, with: .linearGradient(
+                            Gradient(colors: [Color(white: shade + 0.10), Color(white: shade)]),
+                            startPoint: v0, endPoint: c))
+                        // 刃口高光
+                        var edge = Path()
+                        edge.move(to: v0)
+                        edge.addQuadCurve(to: v1, control: ctrl)
+                        ctx.stroke(edge, with: .color(Color(hk: 0xFF8A3D).opacity(0.85)),
+                                   lineWidth: 1.4)
+                    }
+                    // 外环：双圈金属环 + 刻度
+                    for (r, w, col) in [(outerR, 3.0, Color(white: 0.75)),
+                                        (outerR * 0.965, 1.0, Color(hk: 0xFF6A00))] {
+                        ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r,
+                                                          width: r * 2, height: r * 2)),
+                                   with: .color(col.opacity(0.9)), lineWidth: w)
+                    }
+                    for i in 0..<60 {
+                        let a = Double(i) / 60 * 2 * .pi
+                        let major = i % 5 == 0
+                        let r0 = outerR * (major ? 1.015 : 1.03)
+                        let r1 = outerR * 1.07
+                        var tick = Path()
+                        tick.move(to: CGPoint(x: c.x + r0 * CGFloat(cos(a)),
+                                              y: c.y + r0 * CGFloat(sin(a))))
+                        tick.addLine(to: CGPoint(x: c.x + r1 * CGFloat(cos(a)),
+                                                 y: c.y + r1 * CGFloat(sin(a))))
+                        ctx.stroke(tick, with: .color(Color.white.opacity(major ? 0.9 : 0.4)),
+                                   lineWidth: major ? 1.6 : 0.8)
+                    }
+                    // 橙色进度弧
+                    var arc = Path()
+                    arc.addArc(center: c, radius: outerR * 1.11,
+                               startAngle: .radians(-.pi / 2),
+                               endAngle: .radians(-.pi / 2 + progress * 2 * .pi),
+                               clockwise: false)
+                    ctx.stroke(arc, with: .color(Color(hk: 0xFF6A00)),
+                               style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
                 }
-                Circle().stroke(Color(hk: 0xFF6A00), lineWidth: 2)
-                    .frame(width: d * 0.92, height: d * 0.92)
-                // 光圈叶片多边形：随进度收缩旋转
-                ApertureBlades(sides: 7)
-                    .stroke(Color(hk: 0xFF6A00), lineWidth: 2)
-                    .frame(width: d * (0.92 - 0.42 * CGFloat(progress)),
-                           height: d * (0.92 - 0.42 * CGFloat(progress)))
-                    .rotationEffect(.degrees(progress * 52))
-                Circle().fill(Color(hk: 0xFF6A00))
-                    .frame(width: 5, height: 5)
-                    .offset(y: -d * 0.46)
+                // 光圈值刻字（环下）+ 阶段字
+                VStack(spacing: 2) {
+                    Spacer()
+                    Text("f/\(hasselFStop)")
+                        .font(.system(size: 15, weight: .bold, design: .serif))
+                        .foregroundColor(Color(hk: 0xFF8A3D))
+                    Text(progress < 0.55 ? "光圈收束" : (progress < 0.72 ? "镜间快门" : "光学解析"))
+                        .font(.system(size: 10, weight: .semibold)).tracking(3)
+                        .foregroundColor(Color.white.opacity(0.75))
+                }
+                .padding(.bottom, 6)
             }
             .frame(width: geo.size.width, height: geo.size.height)
-            .opacity(progress < 0.96 ? 1 : 0)
+            .opacity(fade)
         }
         .allowsHitTesting(false)
     }
