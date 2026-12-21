@@ -52,6 +52,21 @@
 				<key>CFBundleIconName</key><string>AppIcon-Noel</string>
 				<key>CFBundleIconFiles</key><array><string>AppIcon-Noel</string></array>
 			</dict>
+			<key>AppIcon-Noir</key>
+			<dict>
+				<key>CFBundleIconName</key><string>AppIcon-Noir</string>
+				<key>CFBundleIconFiles</key><array><string>AppIcon-Noir</string></array>
+			</dict>
+			<key>AppIcon-Ivory</key>
+			<dict>
+				<key>CFBundleIconName</key><string>AppIcon-Ivory</string>
+				<key>CFBundleIconFiles</key><array><string>AppIcon-Ivory</string></array>
+			</dict>
+			<key>AppIcon-Rouge</key>
+			<dict>
+				<key>CFBundleIconName</key><string>AppIcon-Rouge</string>
+				<key>CFBundleIconFiles</key><array><string>AppIcon-Rouge</string></array>
+			</dict>
 		</dict>
 	</dict>
 </dict>

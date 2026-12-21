@@ -3660,6 +3660,12 @@ struct SettingsSheet: View {
                        bg: Color(hk: 0xF2B705), fg: Color(hk: 0x1C1A12)),
             IconOption(id: "noel", iconName: "AppIcon-Noel", label: "法新社蓝",
                        bg: Color(hk: 0x0B2A4A), fg: Color.white),
+            IconOption(id: "noir", iconName: "AppIcon-Noir", label: "曜黑金",
+                       bg: Color(hk: 0x0C0C0E), fg: Color(hk: 0xC9A227)),
+            IconOption(id: "ivory", iconName: "AppIcon-Ivory", label: "象牙镜头",
+                       bg: Color(hk: 0xF2EEE4), fg: Color(hk: 0x161618)),
+            IconOption(id: "rouge", iconName: "AppIcon-Rouge", label: "徕卡红",
+                       bg: Color(hk: 0xF8F8F6), fg: Color(hk: 0xCD1920)),
         ]
     }
 

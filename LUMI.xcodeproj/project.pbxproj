@@ -12,6 +12,12 @@
 		BB1000000000000000000004 /* AppIcon-Orange@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000004; };
 		BB1000000000000000000005 /* AppIcon-Noel@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000005; };
 		BB1000000000000000000006 /* AppIcon-Noel@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000006; };
+		BB1000000000000000000007 /* AppIcon-Noir@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000007; };
+		BB1000000000000000000008 /* AppIcon-Noir@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000008; };
+		BB1000000000000000000009 /* AppIcon-Ivory@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000009; };
+		BB1000000000000000000010 /* AppIcon-Ivory@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000010; };
+		BB1000000000000000000011 /* AppIcon-Rouge@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000011; };
+		BB1000000000000000000012 /* AppIcon-Rouge@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000012; };
 		15E7F0A21F8A4211DDF2B92D /* HassleKamApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED1B5919959F3A65A1E83282; };
 		D193B73C1D2DAD1A15B812DD /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D39444ACFEDFE28C7EEC94EB; };
 		85C6A71E3E88AFB06DBC5AEA /* CameraManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95973716361F124EDE5C7DBE; };
@@ -38,6 +44,12 @@
 		AA1000000000000000000004 /* AppIcon-Orange@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "hassle-kam/HassleKam/Icons/AppIcon-Orange@3x.png"; sourceTree = "<group>"; };
 		AA1000000000000000000005 /* AppIcon-Noel@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "hassle-kam/HassleKam/Icons/AppIcon-Noel@2x.png"; sourceTree = "<group>"; };
 		AA1000000000000000000006 /* AppIcon-Noel@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "hassle-kam/HassleKam/Icons/AppIcon-Noel@3x.png"; sourceTree = "<group>"; };
+		AA1000000000000000000007 /* AppIcon-Noir@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "hassle-kam/HassleKam/Icons/AppIcon-Noir@2x.png"; sourceTree = "<group>"; };
+		AA1000000000000000000008 /* AppIcon-Noir@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "hassle-kam/HassleKam/Icons/AppIcon-Noir@3x.png"; sourceTree = "<group>"; };
+		AA1000000000000000000009 /* AppIcon-Ivory@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "hassle-kam/HassleKam/Icons/AppIcon-Ivory@2x.png"; sourceTree = "<group>"; };
+		AA1000000000000000000010 /* AppIcon-Ivory@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "hassle-kam/HassleKam/Icons/AppIcon-Ivory@3x.png"; sourceTree = "<group>"; };
+		AA1000000000000000000011 /* AppIcon-Rouge@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "hassle-kam/HassleKam/Icons/AppIcon-Rouge@2x.png"; sourceTree = "<group>"; };
+		AA1000000000000000000012 /* AppIcon-Rouge@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "hassle-kam/HassleKam/Icons/AppIcon-Rouge@3x.png"; sourceTree = "<group>"; };
 		ED1B5919959F3A65A1E83282 /* HassleKamApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "hassle-kam/HassleKam/HassleKamApp.swift"; sourceTree = "<group>"; };
 		D39444ACFEDFE28C7EEC94EB /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "hassle-kam/HassleKam/ContentView.swift"; sourceTree = "<group>"; };
 		95973716361F124EDE5C7DBE /* CameraManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "hassle-kam/HassleKam/CameraManager.swift"; sourceTree = "<group>"; };
@@ -64,7 +76,7 @@
 		BF7A2D27A78D590BDEF15AF2 /* Products */ = {isa = PBXGroup; children = (7BCCADA3021C07D12E775CB5, 195F9293022CEE80C9E8D0C0); name = Products; sourceTree = "<group>"; };
 		0F2A33C9B352E389BDBCF3E8 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (EE1000000000000000000011, 15E7F0A21F8A4211DDF2B92D, D193B73C1D2DAD1A15B812DD, 85C6A71E3E88AFB06DBC5AEA, D6DD02C9C50E406B98430E45, CC1000000000000000000001, DD1000000000000000000001, DD1000000000000000000010, DD1000000000000000000011, DD1000000000000000000012, DD1000000000000000000013, DD1000000000000000000014, DD1000000000000000000015, DD1000000000000000000016, DD1000000000000000000017, DD1000000000000000000018, DD1000000000000000000019); runOnlyForDeploymentPostprocessing = 0; };
 		EE1000000000000000000001 /* Regenerate Icons */ = {isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; files = (); inputPaths = (); name = "Regenerate Icons"; outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "python3 \"$SRCROOT/hassle-kam/make_icon.py\"\n"; };
-		291A891547850556A1912B92 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (FB21D0F18FFF6D89E4EA768D, D63942F71C1FC7D0BCF012F1, 974CD05345007D41D7C070CF, BB1000000000000000000001, BB1000000000000000000002, BB1000000000000000000003, BB1000000000000000000004, BB1000000000000000000005, BB1000000000000000000006); runOnlyForDeploymentPostprocessing = 0; };
+		291A891547850556A1912B92 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (FB21D0F18FFF6D89E4EA768D, D63942F71C1FC7D0BCF012F1, 974CD05345007D41D7C070CF, BB1000000000000000000001, BB1000000000000000000002, BB1000000000000000000003, BB1000000000000000000004, BB1000000000000000000005, BB1000000000000000000006, BB1000000000000000000007, BB1000000000000000000008, BB1000000000000000000009, BB1000000000000000000010, BB1000000000000000000011, BB1000000000000000000012); runOnlyForDeploymentPostprocessing = 0; };
 		F4BF190A585A2F3C168DAF2D /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		553E488A9666BA2F94A15605 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (8CB465B8231C8A0C0EE7E8EC); runOnlyForDeploymentPostprocessing = 0; };
 		B437C18B32F9AAF6E1000F6C /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };

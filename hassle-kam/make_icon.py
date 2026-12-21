@@ -82,3 +82,70 @@ for name, body, top, x_colors, dot in VARIANTS:
             write_png(os.path.join(BASE, f'HassleKam/Icons/{name}@{scale}x.png'),
                       size, render(size, body, top, x_colors, dot))
 print('all icons done')
+
+# ---- v1.4.5 极简备选图标（世界级审美：留白/抽象相机元素，2x 超采样抗锯齿）----
+def _seg_dist(px, py, x1, y1, x2, y2):
+    dx, dy = x2 - x1, y2 - y1
+    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+def render_minimal(S, kind):
+    SS = 2; N = S * SS
+    def col_at(x, y):
+        u, v = x / N, y / N
+        dx, dy = u - 0.5, v - 0.5
+        r = math.hypot(dx, dy)
+        if kind == 'Noir':
+            bg = (12, 12, 14)
+            if abs(r - 0.117) < 0.011: return (240, 238, 232)
+            if _seg_dist(u, v, 0.293, 0.293, 0.707, 0.707) < 0.013 or _seg_dist(u, v, 0.707, 0.293, 0.293, 0.707) < 0.013:
+                return (201, 162, 39)
+            return bg
+        if kind == 'Ivory':
+            if r < 0.041: return (200, 30, 35)
+            for rr, w in [(0.293, 0.015), (0.21, 0.009), (0.127, 0.007)]:
+                if abs(r - rr) < w: return (22, 22, 24)
+            return (242, 238, 228)
+        if kind == 'Moss':
+            if abs(r - 0.303) < 0.013: return CREAM
+            for i in range(6):
+                a = math.radians(i * 60 + 18)
+                x1, y1 = 0.5 + 0.146 * math.cos(a), 0.5 + 0.146 * math.sin(a)
+                a2 = a + math.radians(115)
+                x2, y2 = 0.5 + 0.293 * math.cos(a2), 0.5 + 0.293 * math.sin(a2)
+                if _seg_dist(u, v, x1, y1, x2, y2) < 0.011: return CREAM
+            return (52, 66, 48)
+        if kind == 'Orange':
+            if r < 0.053: return (200, 30, 35)
+            if _seg_dist(u, v, 0.313, 0.313, 0.687, 0.687) < 0.043 or _seg_dist(u, v, 0.687, 0.313, 0.313, 0.687) < 0.043:
+                return (20, 18, 12)
+            return KODAK_Y
+        if kind == 'Noel':
+            if r < 0.045: return KODAK_Y
+            m, L, w = 0.244, 0.186, 0.017
+            for cx, cy, sx, sy in [(m, m, 1, 1), (1 - m, m, -1, 1), (m, 1 - m, 1, -1), (1 - m, 1 - m, -1, -1)]:
+                if _seg_dist(u, v, cx, cy, cx + sx * L, cy) < w or _seg_dist(u, v, cx, cy, cx, cy + sy * L) < w:
+                    return (245, 246, 248)
+            return (10, 34, 66)
+        # Rouge
+        if r < 0.057: return (18, 18, 20)
+        if abs(r - 0.186) < 0.010: return (255, 255, 255)
+        if r < 0.303: return (205, 25, 32)
+        return (248, 248, 246)
+    px = bytearray(S * S * 3)
+    for y in range(S):
+        for x in range(S):
+            acc = [0, 0, 0]
+            for oy in range(SS):
+                for ox in range(SS):
+                    c = col_at(x * SS + ox, y * SS + oy)
+                    acc[0] += c[0]; acc[1] += c[1]; acc[2] += c[2]
+            i = (y * S + x) * 3
+            px[i:i+3] = bytes(a // (SS * SS) for a in acc)
+    return px
+
+for kind in ['Noir', 'Ivory', 'Moss', 'Orange', 'Noel', 'Rouge']:
+    for scale, size in ((2, 120), (3, 180)):
+        write_png(os.path.join(BASE, f'HassleKam/Icons/AppIcon-{kind}@{scale}x.png'),
+                  size, render_minimal(size, kind))
+print('minimal icons done')
