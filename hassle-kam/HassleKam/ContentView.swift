@@ -2501,6 +2501,7 @@ struct ContentView: View {
             .padding(.horizontal, 22)
         }
         .onAppear { buildFramePreviews() }
+        }
     }
 
     /// 边框预览图：用当前预览帧（无则最近照片）按每种边框真实渲染缩略图
