@@ -20,7 +20,7 @@ enum BinLUTs {
         Entry(id: "afp_red_skin", name: "法新社-红肤", group: "法新社"),
         Entry(id: "afp_redgreen_skin", name: "法新社-强红墨绿", group: "法新社"),
         Entry(id: "afp_silicon", name: "法新社-硅基幻想", group: "法新社"),
-        Entry(id: "blue_black", name: "Blue Black", group: "柯达"),
+        Entry(id: "blue_black", name: "法新社-蓝黑", group: "法新社"),
         Entry(id: "cinestill50d", name: "Cinestill50D", group: "柯达"),
         Entry(id: "doublex", name: "Doublex", group: "柯达"),
         Entry(id: "ektachrome100", name: "Ektachrome100", group: "柯达"),
@@ -36,7 +36,7 @@ enum BinLUTs {
         Entry(id: "gold200_v1", name: "Gold200 V1", group: "柯达"),
         Entry(id: "gold_bright", name: "Gold Bright", group: "柯达"),
         Entry(id: "gold_edge", name: "Gold Edge", group: "柯达"),
-        Entry(id: "gray_black", name: "Gray Black", group: "柯达"),
+        Entry(id: "gray_black", name: "法新社-灰黑", group: "法新社"),
         Entry(id: "hasselblad_classic", name: "哈苏经典", group: "哈苏"),
         Entry(id: "hasselblad_vivid", name: "哈苏鲜艳", group: "哈苏"),
         Entry(id: "kc38", name: "Kc38", group: "柯达"),
@@ -69,7 +69,7 @@ enum BinLUTs {
         Entry(id: "portra400_k", name: "Portra400 K", group: "柯达"),
         Entry(id: "portra_ep", name: "Portra Ep", group: "柯达"),
         Entry(id: "portra_pe", name: "Portra Pe", group: "柯达"),
-        Entry(id: "red_black", name: "Red Black", group: "柯达"),
+        Entry(id: "red_black", name: "法新社-红黑", group: "法新社"),
         Entry(id: "supra100", name: "Supra100", group: "柯达"),
         Entry(id: "supra100_paper", name: "Supra100 Paper", group: "柯达"),
         Entry(id: "tmax100", name: "Tmax100", group: "柯达"),
@@ -84,7 +84,7 @@ enum BinLUTs {
         Entry(id: "vision500t", name: "Vision500T", group: "柯达"),
         Entry(id: "vision50d", name: "Vision50D", group: "柯达"),
         Entry(id: "vision50d_p", name: "Vision50D P", group: "柯达"),
-        Entry(id: "yellow_black", name: "Yellow Black", group: "柯达"),
+        Entry(id: "yellow_black", name: "法新社-黄黑", group: "法新社"),
     ]
     private static var cache: [String: CubeLUT] = [:]
     private static let data: [String: String] = {

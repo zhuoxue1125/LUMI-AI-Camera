@@ -161,6 +161,45 @@ enum XCamMode: String, CaseIterable, Identifiable {
                            temperature: 6750, tint: 6, vibrance: 0.24, grain: 0.055, vignette: 0.16),
                 FilmPreset(id: "xcam_k_aerochrome", name: "Aerochrome", saturation: 1.45, contrast: 1.12,
                            temperature: 7200, tint: 26, vibrance: 0.35, grain: 0.04, vignette: 0.18),
+                FilmPreset(id: "xcam_k_aero_ep", name: "Aero Ep", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_aero_hi", name: "Aero Hi", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_aero_iv", name: "Aero Iv", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_aerocolor", name: "Aerocolor", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_doublex", name: "Doublex", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_ektachrome100", name: "Ektachrome100", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_ektachrome_gx", name: "Ektachrome Gx", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_ektachrome_r3", name: "Ektachrome R3", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_ektachrome_sr", name: "Ektachrome Sr", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_ektar25", name: "Ektar25", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_ektar25_paper", name: "Ektar25 Paper", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_ektar_ep", name: "Ektar Ep", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_elite400", name: "Elite400", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_gold200_v1", name: "Gold200 V1", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_gold_bright", name: "Gold Bright", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_gold_edge", name: "Gold Edge", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_kc38", name: "Kc38", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_kc39", name: "Kc39", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_kc55", name: "Kc55", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_kc64_lut", name: "Kc64 Lut", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_kc64_new", name: "Kc64 New", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_kc64_r3", name: "Kc64 R3", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_kodak5213", name: "Kodak5213", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_kodak5219g", name: "Kodak5219G", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_kodak5219y", name: "Kodak5219Y", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_kodakprint", name: "Kodakprint", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_oji_fairytale", name: "Oji Fairytale", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_oji_light", name: "Oji Light", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_plusx125", name: "Plusx125", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_portra400_k", name: "Portra400 K", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_portra_ep", name: "Portra Ep", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_portra_pe", name: "Portra Pe", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_supra100", name: "Supra100", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_supra100_paper", name: "Supra100 Paper", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_trix_sr", name: "Trix Sr", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_ultramax_paper", name: "Ultramax Paper", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_vision200t_p", name: "Vision200T P", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_vision200t_v1", name: "Vision200T V1", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_k_vision50d_p", name: "Vision50D P", grain: 0.02, vignette: 0.12),
             ]
         case .leica:
             return [
@@ -184,6 +223,8 @@ enum XCamMode: String, CaseIterable, Identifiable {
                            temperature: 6150, tint: -4, fade: 0.04, grain: 0.04, vignette: 0.24),
                 FilmPreset(id: "xcam_l_pure", name: "Leica Pure", saturation: 1.01, contrast: 1.01,
                            temperature: 6520, vibrance: 0.05, vignette: 0.06),
+                FilmPreset(id: "xcam_l_mika_flower", name: "徕卡-花", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_l_twosecond_algo", name: "徕卡-二瞬", grain: 0.02, vignette: 0.12),
             ]
         case .hassel:
             return [
@@ -209,6 +250,13 @@ enum XCamMode: String, CaseIterable, Identifiable {
                            temperature: 5600, tint: -18, vibrance: 0.20, grain: 0.02, vignette: 0.20),
                 FilmPreset(id: "xcam_a_redgreen", name: "法新社-强红墨绿", saturation: 1.22, contrast: 1.16,
                            temperature: 6200, tint: -8, vibrance: 0.18, grain: 0.035, vignette: 0.22),
+                FilmPreset(id: "xcam_a_gold_skin", name: "法新社-金肤", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_a_red", name: "法新社-强红", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_a_red_skin", name: "法新社-红肤", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_a_blue_black", name: "法新社-蓝黑", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_a_gray_black", name: "法新社-灰黑", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_a_red_black", name: "法新社-红黑", grain: 0.02, vignette: 0.12),
+                FilmPreset(id: "xcam_a_yellow_black", name: "法新社-黄黑", grain: 0.02, vignette: 0.12),
             ]
         case .fuji:
             // 富士胶片模拟（参数链近似，非官方模拟数据）
@@ -421,6 +469,7 @@ extension FilmPreset {
         if has(["原图", "真实", "自然", "pure", "original", "true"]) { return "还原真实 · 后期空间大" }
         if has(["蔡司", "zeiss"]) { return "通透锐利 · 建筑风光" }
         if has(["强红", "墨绿", "redgreen"]) { return "浓烈色彩 · 街头招牌" }
+        if has(["灰黑", "蓝黑", "红黑", "黄黑"]) { return "标志性黑 · 双色海报" }
         if has(["黑紫", "purple"]) { return "暗调氛围 · 夜色人像" }
         if has(["橙红", "orange"]) { return "年代感 · 暖调纪实" }
         return "通用 · 日常随拍"
@@ -446,6 +495,54 @@ extension FilmPreset {
             "xcam_a_blackpurple": "afp_blackpurple", "xcam_a_silicon": "afp_silicon",
             "xcam_a_redgreen": "afp_redgreen_skin",
             "portra400": "portra400", "ektar100": "ektar100", "trix400": "trix400",
+            "xcam_k_aero_ep": "aero_ep",
+            "xcam_k_aero_hi": "aero_hi",
+            "xcam_k_aero_iv": "aero_iv",
+            "xcam_k_aerocolor": "aerocolor",
+            "xcam_a_gold_skin": "afp_gold_skin",
+            "xcam_a_red": "afp_red",
+            "xcam_a_red_skin": "afp_red_skin",
+            "xcam_a_blue_black": "blue_black",
+            "xcam_k_doublex": "doublex",
+            "xcam_k_ektachrome100": "ektachrome100",
+            "xcam_k_ektachrome_gx": "ektachrome_gx",
+            "xcam_k_ektachrome_r3": "ektachrome_r3",
+            "xcam_k_ektachrome_sr": "ektachrome_sr",
+            "xcam_k_ektar25": "ektar25",
+            "xcam_k_ektar25_paper": "ektar25_paper",
+            "xcam_k_ektar_ep": "ektar_ep",
+            "xcam_k_elite400": "elite400",
+            "xcam_k_gold200_v1": "gold200_v1",
+            "xcam_k_gold_bright": "gold_bright",
+            "xcam_k_gold_edge": "gold_edge",
+            "xcam_a_gray_black": "gray_black",
+            "xcam_k_kc38": "kc38",
+            "xcam_k_kc39": "kc39",
+            "xcam_k_kc55": "kc55",
+            "xcam_k_kc64_lut": "kc64_lut",
+            "xcam_k_kc64_new": "kc64_new",
+            "xcam_k_kc64_r3": "kc64_r3",
+            "xcam_k_kodak5213": "kodak5213",
+            "xcam_k_kodak5219g": "kodak5219g",
+            "xcam_k_kodak5219y": "kodak5219y",
+            "xcam_k_kodakprint": "kodakprint",
+            "xcam_l_mika_flower": "leica_mika_flower",
+            "xcam_l_twosecond_algo": "leica_twosecond_algo",
+            "xcam_k_oji_fairytale": "oji_fairytale",
+            "xcam_k_oji_light": "oji_light",
+            "xcam_k_plusx125": "plusx125",
+            "xcam_k_portra400_k": "portra400_k",
+            "xcam_k_portra_ep": "portra_ep",
+            "xcam_k_portra_pe": "portra_pe",
+            "xcam_a_red_black": "red_black",
+            "xcam_k_supra100": "supra100",
+            "xcam_k_supra100_paper": "supra100_paper",
+            "xcam_k_trix_sr": "trix_sr",
+            "xcam_k_ultramax_paper": "ultramax_paper",
+            "xcam_k_vision200t_p": "vision200t_p",
+            "xcam_k_vision200t_v1": "vision200t_v1",
+            "xcam_k_vision50d_p": "vision50d_p",
+            "xcam_a_yellow_black": "yellow_black",
         ]
         return map[id]
     }
@@ -544,6 +641,22 @@ struct CubeLUT: Identifiable, Equatable {
         guard size > 1, values.count == size * size * size * 4 else { return nil }
         let data = values.withUnsafeBufferPointer { Data(buffer: $0) }
         return CubeLUT(id: name, name: name.replacingOccurrences(of: ".cube", with: ""), size: size, data: data)
+    }
+
+    /// .bin LUT：33 点 uint8 RGB 立方体（与原版 kodak_luts 同格式，107811 字节）
+    static func parseBin(name: String, data raw: Data) -> CubeLUT? {
+        let size = 33
+        guard raw.count == size * size * size * 3 else { return nil }
+        var floats = [Float](); floats.reserveCapacity(size * size * size * 4)
+        var i = 0
+        while i < raw.count {
+            floats.append(Float(raw[i]) / 255.0)
+            floats.append(Float(raw[i + 1]) / 255.0)
+            floats.append(Float(raw[i + 2]) / 255.0)
+            floats.append(1.0); i += 3
+        }
+        let data = floats.withUnsafeBufferPointer { Data(buffer: $0) }
+        return CubeLUT(id: name, name: name.replacingOccurrences(of: ".bin", with: ""), size: size, data: data)
     }
 }
 

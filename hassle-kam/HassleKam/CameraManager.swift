@@ -87,6 +87,11 @@ final class CameraManager: NSObject, ObservableObject {
     var frameText: FrameTextSettings = FrameTextSettings.load() {
         didSet { updateLocationTracking() }
     }
+    /// 设置「关闭地理位置」总开关（开 = 不定位、不写 GPS EXIF、边框不显示地点）
+    var locationOff: Bool { UserDefaults.standard.bool(forKey: "xcam.locationOff") }
+    /// 设置「保存原图」：成片之外同时存一张未加滤镜/边框的原图
+    var saveOriginal: Bool { UserDefaults.standard.bool(forKey: "xcam.saveOriginal") }
+    var effectiveLocationEnabled: Bool { !locationOff && frameText.locationEnabled }
     // 地理位置：GPS 写 EXIF + 反向地理编码地名供边框显示
     private let locationManager = CLLocationManager()
     private(set) var lastLocation: CLLocation? = nil
@@ -101,7 +106,7 @@ final class CameraManager: NSObject, ObservableObject {
             locationManager.delegate = d
             locationManager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
         }
-        if frameText.locationEnabled {
+        if effectiveLocationEnabled {
             locationManager.requestWhenInUseAuthorization()
             locationManager.startUpdatingLocation()
         } else {
@@ -122,6 +127,7 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
     var locationTextForFrame: String {
+        if locationOff { return "" }
         if !placeName.isEmpty { return placeName }
         if let loc = lastLocation {
             return String(format: "%.4f, %.4f", loc.coordinate.latitude, loc.coordinate.longitude)
@@ -1121,7 +1127,7 @@ final class CameraManager: NSObject, ObservableObject {
         let preset = preset, lut = lut, intensity = lutIntensity, ratio = effectiveRatio
         let grain = grainAmount, postAdjust = postAdjustLUT
         let frameStyle = frameStyle, modeName = modeName, frameText = frameText
-        let gpsLocation = frameText.locationEnabled ? lastLocation : nil
+        let gpsLocation = effectiveLocationEnabled ? lastLocation : nil
         let artistName = frameText.photographerName, copyrightText = frameText.copyrightText
         let locationText = locationTextForFrame
         let aspectLabel = aspect.rawValue, isoV = iso, shutter = shutterSeconds, focal = lensLabel
@@ -1184,12 +1190,13 @@ final class CameraManager: NSObject, ObservableObject {
         let aspect = aspectOverride ?? aspect
         let frameStyle = frameStyle
         let frameText = frameText
-        let gpsLocation = frameText.locationEnabled ? lastLocation : nil
+        let gpsLocation = effectiveLocationEnabled ? lastLocation : nil
         let artistName = frameText.photographerName, copyrightText = frameText.copyrightText
         let locationText = locationTextForFrame
         let isoV = iso, shutter = shutterSeconds, focal = lensLabel
         let useHEIF = useHEIF, quality = jpegQuality
         let portraitBlur = portraitBlur
+        let saveOriginal = saveOriginal
         let cropRatio = ratio(for: aspect)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var img = ci
@@ -1241,10 +1248,26 @@ final class CameraManager: NSObject, ObservableObject {
                                                makerAppleID: nil, pixelSize: pixelSize,
                                                location: gpsLocation, artist: artistName,
                                                copyright: copyrightText) ?? data
+            // 保存原图：未裁切/未滤镜/无边框的原始画面另存一张（同 EXIF 口径）
+            var originalData: Data? = nil
+            if saveOriginal, let ocg = ImagePipeline.context.createCGImage(ci, from: ci.extent) {
+                let oui = UIImage(cgImage: ocg)
+                if let ojpeg = oui.jpegData(compressionQuality: quality) {
+                    originalData = Self.embedMetadata(
+                        data: ojpeg, sourceMetadata: metadata, makerAppleID: nil,
+                        pixelSize: CGSize(width: oui.size.width * oui.scale,
+                                          height: oui.size.height * oui.scale),
+                        location: gpsLocation, artist: artistName,
+                        copyright: copyrightText) ?? ojpeg
+                }
+            }
             let thumb = Self.makeThumbnail(ui)
             Task { @MainActor in
                 guard let self else { completion(); return }
                 var assets: [[(PHAssetResourceType, Data)]] = [[(.photo, finalData)]]
+                if let originalData {
+                    assets.append([(.photo, originalData)])
+                }
                 if let extraRawData {
                     assets.append([(.photo, extraRawData)])
                 }

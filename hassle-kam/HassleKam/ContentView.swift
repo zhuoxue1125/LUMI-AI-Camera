@@ -1207,6 +1207,8 @@ struct ContentView: View {
     @AppStorage("xcam.shutterStyle") private var shutterStyle = "classic"  // classic/hassel/leica/fuji/kodak/afp/nikon/canon/sony/rollei/off
     @AppStorage("xcam.voiceShutter") private var voiceShutterOn = false  // 语音识别快门：拍照/茄子
     @AppStorage("xcam.autoLandscape") private var autoLandscape = true  // 关：界面不随握持旋转（躺床上用）
+    @AppStorage("xcam.saveOriginal") private var saveOriginal = false  // 成片外同时保存原图
+    @AppStorage("xcam.locationOff") private var locationOff = false  // 关闭地理位置总开关
     @AppStorage("xcam.portraitBlur") private var portraitBlurStored = false
     @State private var developProgress: Double = 1
     @State private var showDevelop = false
@@ -1379,7 +1381,7 @@ struct ContentView: View {
         .sheet(isPresented: $showSettings) { settingsSheet }
         .sheet(isPresented: $showGallery) { gallerySheet }
         .fileImporter(isPresented: $importingLUT,
-                      allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data],
+                      allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data, UTType(filenameExtension: "bin") ?? .data],
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { importLUTs(urls) }
         }
@@ -2627,7 +2629,7 @@ struct ContentView: View {
                                 }
                             }
                         }
-                        filterRow("＋ 导入 .cube LUT", selected: false) { importingLUT = true }
+                        filterRow("＋ 导入 .cube / .bin LUT", selected: false) { importingLUT = true }
                     }
                     .padding(.bottom, 6)
                 }
@@ -3328,7 +3330,11 @@ struct ContentView: View {
             SettingsSheet(palette: palette, mode: xcamMode,
                           volumeShutter: $volumeShutter, developAnim: $developAnim,
                           shutterSoundOn: $shutterSoundOn, shutterStyle: $shutterStyle,
-                          autoLandscape: $autoLandscape, voiceShutter: $voiceShutterOn)
+                          autoLandscape: $autoLandscape, voiceShutter: $voiceShutterOn,
+                          saveOriginal: $saveOriginal, locationOff: $locationOff,
+                          importedLUTCount: luts.count,
+                          onImportLUT: { importingLUT = true },
+                          onLocationOffChange: { camera.updateLocationTracking() })
             .frame(width: controlRotation == 0 ? geo.size.width : geo.size.height,
                    height: controlRotation == 0 ? geo.size.height : geo.size.width)
             .rotationEffect(.degrees(controlRotation))
@@ -3355,9 +3361,13 @@ struct ContentView: View {
 
     private func loadStoredLUTs() {
         let files = (try? FileManager.default.contentsOfDirectory(at: lutDir, includingPropertiesForKeys: nil)) ?? []
-        luts = files.filter { $0.pathExtension.lowercased() == "cube" }
+        luts = files.filter { ["cube", "bin"].contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
             .compactMap { url in
+                if url.pathExtension.lowercased() == "bin" {
+                    guard let data = try? Data(contentsOf: url) else { return nil }
+                    return CubeLUT.parseBin(name: url.lastPathComponent, data: data)
+                }
                 guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
                 return CubeLUT.parse(name: url.lastPathComponent, text: text)
             }
@@ -3374,12 +3384,19 @@ struct ContentView: View {
         for url in urls.prefix(room) {
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
-            guard let text = try? String(contentsOf: url, encoding: .utf8),
-                  CubeLUT.parse(name: url.lastPathComponent, text: text) != nil else { continue }
             let dest = lutDir.appendingPathComponent(url.lastPathComponent)
-            try? FileManager.default.removeItem(at: dest)
-            if (try? text.write(to: dest, atomically: true, encoding: .utf8)) != nil {
-                imported += 1
+            if url.pathExtension.lowercased() == "bin" {
+                guard let data = try? Data(contentsOf: url),
+                      CubeLUT.parseBin(name: url.lastPathComponent, data: data) != nil else { continue }
+                try? FileManager.default.removeItem(at: dest)
+                if (try? data.write(to: dest, options: .atomic)) != nil { imported += 1 }
+            } else {
+                guard let text = try? String(contentsOf: url, encoding: .utf8),
+                      CubeLUT.parse(name: url.lastPathComponent, text: text) != nil else { continue }
+                try? FileManager.default.removeItem(at: dest)
+                if (try? text.write(to: dest, atomically: true, encoding: .utf8)) != nil {
+                    imported += 1
+                }
             }
         }
         loadStoredLUTs()
@@ -3487,6 +3504,11 @@ struct SettingsSheet: View {
     @Binding var shutterStyle: String
     @Binding var autoLandscape: Bool
     @Binding var voiceShutter: Bool
+    @Binding var saveOriginal: Bool
+    @Binding var locationOff: Bool
+    var importedLUTCount: Int = 0
+    var onImportLUT: () -> Void = {}
+    var onLocationOffChange: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var iconMessage: String? = nil
     @State private var currentIcon: String? = UIApplication.shared.alternateIconName
@@ -3597,6 +3619,33 @@ struct SettingsSheet: View {
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
                     Text("开启后按任意音量键触发拍摄（系统音量条可能短暂出现）。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
+                    EngravedToggle(title: "保存原图", isOn: $saveOriginal, palette: palette)
+                    Text("开启后每张成片之外，同时保存一张未加滤镜、未加边框的原图。")
+                        .font(.system(size: 11)).foregroundColor(palette.dimText)
+                    EngravedToggle(title: "关闭地理位置", isOn: Binding(
+                        get: { locationOff },
+                        set: { locationOff = $0; onLocationOffChange() }), palette: palette)
+                    Text("开启后不定位：照片不写 GPS 信息，边框也不显示地点。")
+                        .font(.system(size: 11)).foregroundColor(palette.dimText)
+
+                    sectionTitle("本地 LUT LOCAL LUT")
+                    Button { onImportLUT() } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "plus.circle.fill").font(.system(size: 16))
+                            Text("添加本地 LUT（.cube / .bin）")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Spacer()
+                            Text("已导入 \(importedLUTCount)/10")
+                                .font(.system(size: 11.5)).foregroundColor(palette.dimText)
+                        }
+                        .foregroundColor(palette.bodyText)
+                        .padding(.horizontal, 14).padding(.vertical, 12)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.35)))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.hairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    Text("从文件导入 .cube 或 .bin（33 点）LUT，导入后在滤镜列表「导入的 LUT」里选用，重启不丢失。")
+                        .font(.system(size: 11)).foregroundColor(palette.dimText)
 
                     sectionTitle("老徐实验室 LAB")
                     VStack(alignment: .leading, spacing: 6) {
@@ -3614,10 +3663,10 @@ struct SettingsSheet: View {
                         HStack {
                             EngravedLabel(text: "X CAMERA", size: 12, color: palette.bodyText, tracking: 3)
                             Spacer()
-                            Text("1.4.4").font(.system(size: 13, weight: .bold, design: .monospaced))
+                            Text("1.4.5").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("X相机 v1.4.4：开关图标颜色区分开/关、手动曝光闪退修复、胶片强度下手动对焦与手动参数按钮（快门/ISO/EV 边看边调）、快门声换真实相机录音（CC0 素材，干脆咔嚓）。柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("X相机 v1.4.5：相册可删照片、法新社灰黑/蓝黑/红黑/黄黑等全部 80 条 LUT 挂入各机身系列、设置可添加本地 LUT（.cube/.bin）、保存原图与关闭地理位置开关。柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
@@ -3687,6 +3736,8 @@ struct GallerySheet: View {
     @State private var largeImage: UIImage? = nil
     @State private var status: String = "正在读取相册…"
     @State private var saving = false
+    @State private var pendingDelete: PHAsset? = nil
+    @State private var deleting = false
 
     private let columns = [GridItem(.flexible(), spacing: 3),
                            GridItem(.flexible(), spacing: 3),
@@ -3702,6 +3753,41 @@ struct GallerySheet: View {
             }
         }
         .onAppear { loadRecent() }
+        .confirmationDialog("删除这张照片？", isPresented: Binding(
+            get: { pendingDelete != nil },
+            set: { if !$0 { pendingDelete = nil } }),
+            titleVisibility: .visible) {
+            Button("删除照片", role: .destructive) {
+                if let asset = pendingDelete { deleteAsset(asset) }
+                pendingDelete = nil
+            }
+            Button("取消", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text("将从系统相册删除（可在「最近删除」恢复），系统会再确认一次。")
+        }
+    }
+
+    private func deleteAsset(_ asset: PHAsset) {
+        deleting = true
+        PHPhotoLibrary.shared().performChanges({
+            PHAssetChangeRequest.deleteAssets([asset] as NSArray)
+        }) { success, error in
+            DispatchQueue.main.async {
+                deleting = false
+                if success {
+                    assets.removeAll { $0.localIdentifier == asset.localIdentifier }
+                    thumbs[asset.localIdentifier] = nil
+                    if selected?.localIdentifier == asset.localIdentifier {
+                        selected = nil
+                        largeImage = nil
+                    }
+                    status = assets.isEmpty ? "相册里还没有照片。" : "已删除。"
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                } else {
+                    status = "删除失败：\(error?.localizedDescription ?? "未获得相册权限")"
+                }
+            }
+        }
     }
 
     private var gridView: some View {
@@ -3740,6 +3826,11 @@ struct GallerySheet: View {
                                 .clipped()
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(role: .destructive) { pendingDelete = asset } label: {
+                                    Label("删除照片", systemImage: "trash")
+                                }
+                            }
                         }
                     }
                 }
@@ -3765,6 +3856,12 @@ struct GallerySheet: View {
                 Spacer()
                 EngravedLabel(text: presetName, size: 10, color: palette.accent, tracking: 1.6)
                 Spacer()
+                Button { pendingDelete = asset } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 17)).foregroundColor(.red.opacity(0.9))
+                }
+                .buttonStyle(.plain)
+                .disabled(deleting)
                 Button { dismiss() } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 23)).foregroundColor(palette.dimText)
