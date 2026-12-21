@@ -613,10 +613,23 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     /// 显示倍率变焦（捏合等调用）：虚拟设备按主摄 switchOver 换算。
-    func setZoom(_ factor: CGFloat) {
-        zoomFactor = factor
+    func setZoom(_ factor: CGFloat) { setZoomContinuous(display: factor) }
+
+    /// 双指捏合连续变焦：0.5×–25× 显示倍率，同步焦段标签与边框信息。
+    func setZoomContinuous(display: CGFloat) {
+        let clamped = min(max(display, 0.5), 25)
+        zoomFactor = clamped
+        let label = clamped < 1 ? String(format: "%.1f×", Double(clamped))
+            : (abs(clamped - clamped.rounded()) < 0.05
+               ? String(format: "%.0f×", Double(clamped.rounded()))
+               : String(format: "%.1f×", Double(clamped)))
+        lensLabel = isFront ? "前置" : label
+        if !isFront {
+            lastDisplayFocal = clamped
+            lastBackLabel = label
+        }
         sessionQueue.async { [weak self] in
-            self?.applyDisplayZoom(factor)
+            self?.applyDisplayZoom(clamped)
         }
     }
 

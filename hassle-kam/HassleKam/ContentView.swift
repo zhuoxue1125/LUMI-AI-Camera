@@ -164,6 +164,15 @@ extension XCamMode {
         }
     }
     /// 底部右侧小刻字
+    var filterNote: String {
+        switch self {
+        case .kodak: return "暖黄胶片 · 日常人像"
+        case .leica: return "高反差 · 街头人文"
+        case .hassel: return "自然肤色 · 通透日常"
+        case .afp: return "强红纪实 · 新闻现场"
+        case .fuji: return "胶片模拟 · 清新日常"
+        }
+    }
     var deckEngraving: String {
         switch self {
         case .kodak: return "KODAK\nFILM LAB"
@@ -648,6 +657,30 @@ final class LevelManager: ObservableObject {
     func stop() { motion.stopDeviceMotionUpdates() }
 }
 
+/// 设备方向监听（加速度计）：iPhone 屏幕旋转锁定时 UIDevice 方向通知
+/// 不再更新界面，相机 App 需靠重力方向手动旋转 UI（同原相机取景）。
+final class MotionOrientationMonitor: ObservableObject {
+    @Published var orientation: UIDeviceOrientation = .portrait
+    private let motion = CMMotionManager()
+    func start() {
+        guard motion.isAccelerometerAvailable, !motion.isAccelerometerActive else { return }
+        motion.accelerometerUpdateInterval = 1.0 / 12.0
+        motion.startAccelerometerUpdates(to: .main) { [weak self] data, _ in
+            guard let self, let a = data?.acceleration else { return }
+            // 平放时保持上一方向；阈值+迟滞防抖
+            let x = a.x, y = a.y
+            guard abs(x) > 0.55 || abs(y) > 0.55 else { return }
+            let next: UIDeviceOrientation
+            if abs(x) > abs(y) + 0.18 {
+                next = x < 0 ? .landscapeLeft : .landscapeRight
+            } else if abs(y) > abs(x) + 0.18 {
+                next = y < 0 ? .portrait : .portraitUpsideDown
+            } else { return }
+            if next != self.orientation { self.orientation = next }
+        }
+    }
+}
+
 /// Watches hardware volume buttons via AVAudioSession KVO.
 final class VolumeShutterMonitor: NSObject, ObservableObject {
     @Published var triggerCount = 0
@@ -697,7 +730,22 @@ final class ShutterSound {
         fallback = try? AVAudioPlayer(contentsOf: url)
         fallback?.prepareToPlay()
     }
-    func play(mode: XCamMode) {
+    private var stylePlayers: [String: AVAudioPlayer] = [:]
+    /// style: classic=机身原声 / mechanical=机械快门 / electronic=电子提示 / soft=轻柔
+    func play(mode: XCamMode, style: String = "classic") {
+        guard style != "off" else { return }
+        if style != "classic" {
+            if stylePlayers[style] == nil,
+               let player = try? AVAudioPlayer(data: Self.makeStyleWAV(style)) {
+                player.prepareToPlay()
+                stylePlayers[style] = player
+            }
+            if let player = stylePlayers[style] {
+                player.currentTime = 0
+                player.play()
+                return
+            }
+        }
         if let player = players[mode.rawValue] {
             player.currentTime = 0
             player.play()
@@ -705,6 +753,50 @@ final class ShutterSound {
             fallback?.currentTime = 0
             fallback?.play()
         }
+    }
+    private static func makeStyleWAV(_ style: String) -> Data {
+        let sampleRate = 44100
+        let duration = style == "mechanical" ? 0.30 : 0.20
+        let frames = Int(Double(sampleRate) * duration)
+        var samples = [Int16](repeating: 0, count: frames)
+        var rng: UInt64 = 0x2545F4914F6CDD1D
+        func noise() -> Double {
+            rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17
+            return Double(Int64(bitPattern: rng % 20000)) / 10000.0 - 1.0
+        }
+        for i in 0..<frames {
+            let t = Double(i) / Double(sampleRate)
+            var v = 0.0
+            switch style {
+            case "mechanical":
+                // 帘幕开合两声 + 低频机身共振
+                for start in [0.0, 0.11] where t >= start {
+                    let dt = t - start
+                    v += noise() * exp(-dt * 190) * 0.9
+                    v += sin(2 * .pi * 150 * dt) * exp(-dt * 55) * 0.55
+                    v += sin(2 * .pi * 2600 * dt) * exp(-dt * 240) * 0.25
+                }
+                if t >= 0.19 { v += noise() * exp(-(t - 0.19) * 120) * 0.35 }  // 过片
+            case "electronic":
+                // 电子提示双音
+                if t < 0.07 { v += sin(2 * .pi * 1568 * t) * exp(-t * 30) * 0.5 }
+                if t >= 0.09 { v += sin(2 * .pi * 2093 * (t - 0.09)) * exp(-(t - 0.09) * 34) * 0.45 }
+            default:  // soft 轻柔
+                v += noise() * exp(-t * 150) * 0.32
+                v += sin(2 * .pi * 880 * t) * exp(-t * 90) * 0.16
+            }
+            samples[i] = Int16(max(-1.0, min(1.0, v)) * 30000)
+        }
+        var data = Data()
+        func append32(_ x: UInt32) { var y = x.littleEndian; data.append(Data(bytes: &y, count: 4)) }
+        func append16(_ x: UInt16) { var y = x.littleEndian; data.append(Data(bytes: &y, count: 2)) }
+        let byteCount = UInt32(frames * 2)
+        data.append("RIFF".data(using: .ascii)!); append32(36 + byteCount)
+        data.append("WAVEfmt ".data(using: .ascii)!); append32(16); append16(1); append16(1)
+        append32(UInt32(sampleRate)); append32(UInt32(sampleRate * 2)); append16(2); append16(16)
+        data.append("data".data(using: .ascii)!); append32(byteCount)
+        for sample in samples { var x = sample.littleEndian; data.append(Data(bytes: &x, count: 2)) }
+        return data
     }
     private static func makeClickWAV() -> Data {
         let sampleRate = 44100
@@ -927,6 +1019,7 @@ struct ContentView: View {
     @StateObject private var camera = CameraManager()
     @StateObject private var level = LevelManager()
     @StateObject private var volumeMonitor = VolumeShutterMonitor()
+    @StateObject private var motionOrientation = MotionOrientationMonitor()
 
     private enum Phase { case splash, picker, camera }
     @State private var phase: Phase = .splash
@@ -948,6 +1041,7 @@ struct ContentView: View {
     @AppStorage("hk.jpegQuality") private var jpegQualityStored = 0.92
     @AppStorage("xcam.developAnim") private var developAnim = true
     @AppStorage("xcam.shutterSound") private var shutterSoundOn = true
+    @AppStorage("xcam.shutterStyle") private var shutterStyle = "classic"  // classic/mechanical/electronic/soft/off
     @AppStorage("xcam.portraitBlur") private var portraitBlurStored = false
     @State private var developProgress: Double = 1
     @State private var showDevelop = false
@@ -957,6 +1051,12 @@ struct ContentView: View {
     @AppStorage("xcam.hdrOn") private var hdrOn = true
     @State private var showSkinPicker = false
     @State private var showFilterPicker = false
+    @State private var showFramePicker = false
+    @State private var pinchBaseZoom: CGFloat = 1
+    @State private var zoomHUDUntil: Date = .distantPast
+    @State private var evDragBase: Double? = nil
+    @State private var evHUDUntil: Date = .distantPast
+    @State private var isPinching = false
     @State private var selectedFocal = "1×"
     @State private var showPro = false
     @State private var showSettings = false
@@ -1003,10 +1103,10 @@ struct ContentView: View {
     private func shootModeName(_ m: ShootMode) -> String {
         guard m == .pano else { return m.name }
         switch xcamMode {
-        case .kodak: return "KODAK 全景"
-        case .afp: return "全景 AFP"
+        case .kodak: return "柯达全景"
+        case .afp: return "法新社全景"
         case .hassel: return "哈苏宽幅全景"
-        case .leica: return "全景"
+        case .leica: return "徕卡全景"
         case .fuji: return "富士全景"
         }
     }
@@ -1046,7 +1146,8 @@ struct ContentView: View {
         }
         .onAppear {
             UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-            deviceOrientation = UIDevice.current.orientation
+            motionOrientation.start()
+            deviceOrientation = motionOrientation.orientation
             camera.setDeviceOrientation(deviceOrientation)
             loadCustomPresets()
             loadStoredLUTs()
@@ -1059,15 +1160,21 @@ struct ContentView: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(
-            for: UIDevice.orientationDidChangeNotification)) { _ in
-            let o = UIDevice.current.orientation
-            guard o.isPortrait || o.isLandscape else { return }
+        .onChange(of: motionOrientation.orientation) { o in
+            // 加速度计方向：旋转锁定下同样生效，横屏时文字图标手动跟随旋转
             withAnimation(.easeInOut(duration: 0.3)) { deviceOrientation = o }
             camera.setDeviceOrientation(o)
         }
+        .onChange(of: shutterStyle) { style in
+            shutterSoundOn = style != "off"
+            camera.shutterSoundOn = style != "off"
+        }
         .onChange(of: volumeShutter) { on in volumeMonitor.enabled = on }
-        .onChange(of: shutterSoundOn) { on in camera.shutterSoundOn = on }
+        .onChange(of: shutterSoundOn) { on in
+            camera.shutterSoundOn = on
+            if on && shutterStyle == "off" { shutterStyle = "classic" }
+            if !on && shutterStyle != "off" { shutterStyle = "off" }
+        }
         .onChange(of: volumeMonitor.triggerCount) { _ in
             if volumeShutter && phase == .camera { doCapture() }
         }
@@ -1246,7 +1353,7 @@ struct ContentView: View {
 
     private func doCapture() {
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-        if shutterSoundOn { ShutterSound.shared.play(mode: xcamMode) }
+        if shutterSoundOn { ShutterSound.shared.play(mode: xcamMode, style: shutterStyle) }
         camera.capture(timerSeconds: timerSeconds)
     }
 
@@ -1407,22 +1514,24 @@ struct ContentView: View {
             // 安卓实机布局：顶部胶囊栏 → 品牌刻字 → 取景框 → 模式胶囊+焦段
             // → 胶片强度/颗粒 → 参数条 → 相册/品牌快门/刻字
             if isLandscapeUI {
-                // 横屏：左取景、右控制列，文字图标随握持方向横向排布
+                // 横屏（对照安卓版重排）：左取景、右控制列宽裕分行——
+                // 品牌刻字 / 焦段一行 / 模式胶囊一行 / 强度颗粒 / 参数条 / 快门区，
+                // 不再把胶囊与焦段挤在同一行（旧版竖排挤压、0.5× 换行、品牌截断）
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
                         topCapsuleBar
                         viewfinderArea
                     }
-                    ScrollView(showsIndicators: false) {
-                        VStack(spacing: 0) {
-                            brandEngraving
-                            modeCapsuleRow
-                            intensityGrainRow
-                            paramBar
-                            shutterDeck
-                        }
+                    VStack(spacing: 0) {
+                        brandEngraving
+                        focalRow
+                        capsuleRow
+                        intensityGrainRow
+                        paramBar
+                        shutterDeck
+                        Spacer(minLength: 0)
                     }
-                    .frame(width: 348)
+                    .frame(width: 392)
                 }
             } else {
                 VStack(spacing: 0) {
@@ -1438,6 +1547,7 @@ struct ContentView: View {
             if showPro { proPanel.transition(.move(edge: .bottom)) }
             if showSkinPicker { skinPickerOverlay.transition(.opacity) }
             if showFilterPicker { filterPickerOverlay.transition(.opacity) }
+            if showFramePicker { framePickerOverlay.transition(.opacity) }
             if showDevelop, let img = developSnapshot {
                 DevelopingCard(image: img, mode: developMode) { finishDevelop() }
                     .transition(.opacity)
@@ -1447,6 +1557,7 @@ struct ContentView: View {
         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: showPro)
         .animation(.easeInOut(duration: 0.22), value: showSkinPicker)
         .animation(.easeInOut(duration: 0.22), value: showFilterPicker)
+        .animation(.easeInOut(duration: 0.22), value: showFramePicker)
     }
 
     // MARK: - 安卓式取景 UI（顶部胶囊 / 品牌刻字 / 模式胶囊+焦段 / 强度颗粒 / 参数条 / 快门区）
@@ -1530,57 +1641,81 @@ struct ContentView: View {
 
     private var modeCapsuleRow: some View {
         HStack(spacing: 8) {
-            ForEach(Array(xcamMode.modeCapsules.enumerated()), id: \.offset) { pair in
-                let active = pair.offset == 0 ? developAnim
-                    : (pair.offset == 1 ? true : shootMode == .up)
-                Button {
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    switch pair.offset {
-                    case 0: developAnim.toggle()
-                    case 1: showFilterPicker = true
-                    default: setMode(shootMode == .up ? .normal : .up)
-                    }
-                } label: {
-                    Text(pair.element)
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(active ? Color.black.opacity(0.85) : palette.bodyText.opacity(0.85))
-                        .padding(.horizontal, 13).padding(.vertical, 6)
-                        .background(Capsule().fill(active ? palette.accent : Color.black.opacity(0.4)))
-                        .overlay(Capsule().stroke(active ? palette.accent : palette.hairline, lineWidth: 0.8))
-                }
-                .buttonStyle(.plain)
-            }
+            capsuleButtons
             Spacer(minLength: 4)
-            // 焦段倍率刻度 0.5× 1× 3× 5× 25×（1× 默认品牌色圈高亮）
-            HStack(spacing: 11) {
-                ForEach(["0.5×", "1×", "3×", "5×", "25×"], id: \.self) { focal in
-                    Button {
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        setFocal(focal)
-                    } label: {
-                        Text(focal)
-                            .font(.system(size: 12.5, weight: selectedFocal == focal ? .bold : .regular,
-                                          design: .monospaced))
-                            .foregroundColor(selectedFocal == focal ? palette.accent : palette.bodyText.opacity(0.8))
-                            .frame(minWidth: 26, minHeight: 26)
-                            .overlay(Circle().stroke(selectedFocal == focal ? palette.accent : Color.clear,
-                                                     lineWidth: 1.4))
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button {
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    camera.toggleFrontBack()
-                } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath.camera.fill")
-                        .font(.system(size: 14))
-                        .foregroundColor(camera.isFront ? palette.accent : palette.dimText)
-                }
-                .buttonStyle(.plain)
-            }
+            focalButtons
         }
         .padding(.horizontal, 12)
         .padding(.top, 8).padding(.bottom, 2)
+    }
+
+    /// 横屏：模式胶囊独占一行居中
+    private var capsuleRow: some View {
+        HStack(spacing: 10) { capsuleButtons }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 6).padding(.bottom, 2)
+    }
+
+    /// 横屏：焦段倍率独占一行居中（0.5×/1×/3×/5×/25× + 前后摄）
+    private var focalRow: some View {
+        HStack(spacing: 16) { focalButtons }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4).padding(.bottom, 2)
+    }
+
+    @ViewBuilder
+    private var capsuleButtons: some View {
+        ForEach(Array(xcamMode.modeCapsules.enumerated()), id: \.offset) { pair in
+            let active = pair.offset == 0 ? developAnim
+                : (pair.offset == 1 ? true : shootMode == .up)
+            Button {
+                UISelectionFeedbackGenerator().selectionChanged()
+                switch pair.offset {
+                case 0: developAnim.toggle()
+                case 1: showFilterPicker = true
+                default: setMode(shootMode == .up ? .normal : .up)
+                }
+            } label: {
+                Text(pair.element)
+                    .font(.system(size: 12, weight: .bold))
+                    .lineLimit(1).fixedSize()
+                    .foregroundColor(active ? Color.black.opacity(0.85) : palette.bodyText.opacity(0.85))
+                    .padding(.horizontal, 11).padding(.vertical, 6)
+                    .background(Capsule().fill(active ? palette.accent : Color.black.opacity(0.4)))
+                    .overlay(Capsule().stroke(active ? palette.accent : palette.hairline, lineWidth: 0.8))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private var focalButtons: some View {
+        ForEach(["0.5×", "1×", "3×", "5×", "25×"], id: \.self) { focal in
+            Button {
+                UISelectionFeedbackGenerator().selectionChanged()
+                setFocal(focal)
+            } label: {
+                Text(focal)
+                    .font(.system(size: 12.5, weight: selectedFocal == focal ? .bold : .regular,
+                                  design: .monospaced))
+                    .lineLimit(1).fixedSize()
+                    .foregroundColor(selectedFocal == focal ? palette.accent : palette.bodyText.opacity(0.8))
+                    .frame(minWidth: isLandscapeUI ? 34 : 28, minHeight: 28)
+                    .overlay(Circle().stroke(selectedFocal == focal ? palette.accent : Color.clear,
+                                             lineWidth: 1.4))
+            }
+            .buttonStyle(.plain)
+        }
+        Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            camera.toggleFrontBack()
+        } label: {
+            Image(systemName: "arrow.triangle.2.circlepath.camera.fill")
+                .font(.system(size: 14))
+                .foregroundColor(camera.isFront ? palette.accent : palette.dimText)
+                .frame(minWidth: 28, minHeight: 28)
+        }
+        .buttonStyle(.plain)
     }
 
     private func setFocal(_ focal: String) {
@@ -1588,6 +1723,7 @@ struct ContentView: View {
         // 虚拟多摄：切焦段只改变焦倍率，零 session 重配（治切换卡顿），
         // 3×/5× 近距离系统自动切主摄对焦（同原相机）
         let display = CGFloat(Double(focal.replacingOccurrences(of: "×", with: "")) ?? 1)
+        pinchBaseZoom = display
         camera.setFocal(display: display, label: focal)
     }
 
@@ -1639,7 +1775,24 @@ struct ContentView: View {
         HStack(spacing: 0) {
             paramCell("ISO", "\(Int(camera.iso))")
             paramCell("S", shutterText(camera.shutterSeconds))
-            paramCell("EV", String(format: "%.1f", Double(camera.evBias)))
+            Button {
+                UISelectionFeedbackGenerator().selectionChanged()
+                camera.evBias = 0
+                camera.applyExposure()
+                settings.evBias = 0
+                settings.save(for: xcamMode)
+            } label: {
+                VStack(spacing: 1) {
+                    Text("EV").font(.system(size: 8)).tracking(1)
+                        .foregroundColor(palette.dimText)
+                    Text(String(format: "%.1f", Double(camera.evBias)))
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(camera.evBias == 0 ? palette.bodyText : palette.accent)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.plain)
             paramCell("AF", camera.focusDistanceText)
             paramCell("WB", "自动")
             Button {
@@ -1709,26 +1862,26 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 Button {
                     UISelectionFeedbackGenerator().selectionChanged()
-                    showPro.toggle()
+                    showSettings = true
                 } label: {
                     VStack(spacing: 3) {
-                        Image(systemName: "slider.horizontal.3")
+                        Image(systemName: "gearshape.fill")
                             .font(.system(size: 16))
-                            .foregroundColor(showPro ? palette.accent : palette.bodyText)
-                        EngravedLabel(text: "更多", size: 8, color: palette.dimText, tracking: 1.8)
+                            .foregroundColor(palette.bodyText)
+                        EngravedLabel(text: "设置", size: 8, color: palette.dimText, tracking: 1.8)
                     }
                     .frame(width: 40, height: 50)
                 }
                 .buttonStyle(.plain)
             }
-            .frame(width: 118, alignment: .leading)
+            .frame(width: 106, alignment: .leading)
 
             Spacer()
             ShutterButton(palette: palette, mode: xcamMode, isCapturing: camera.isCapturing,
                           onTap: { doCapture() },
                           onBurstStart: {
                               UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                              if shutterSoundOn { ShutterSound.shared.play(mode: xcamMode) }
+                              if shutterSoundOn { ShutterSound.shared.play(mode: xcamMode, style: shutterStyle) }
                               camera.burstStart()
                           },
                           onBurstStop: { camera.burstStop() })
@@ -1749,22 +1902,21 @@ struct ContentView: View {
                     .frame(width: 42, height: 50)
                 }
                 .buttonStyle(.plain)
-                Button { showSettings = true } label: {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(xcamMode.deckEngraving)
-                            .font(.system(size: 9.5, weight: .bold))
-                            .tracking(1.2)
-                            .foregroundColor(palette.bodyText.opacity(0.85))
-                            .multilineTextAlignment(.trailing)
-                            .lineLimit(2)
-                        Image(systemName: "gearshape.fill")
-                            .font(.system(size: 13)).foregroundColor(palette.dimText)
+                Button {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    showFramePicker = true
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "rectangle.inset.filled")
+                            .font(.system(size: 16))
+                            .foregroundColor(palette.bodyText)
+                        EngravedLabel(text: "边框", size: 8, color: palette.dimText, tracking: 1.8)
                     }
-                    .frame(width: 76, alignment: .trailing)
+                    .frame(width: 44, height: 50)
                 }
                 .buttonStyle(.plain)
             }
-            .frame(width: 128, alignment: .trailing)
+            .frame(width: 98, alignment: .trailing)
         }
         .padding(.horizontal, 16)
         .padding(.top, 6).padding(.bottom, 12)
@@ -1841,18 +1993,103 @@ struct ContentView: View {
         }
     }
 
+    // MARK: - 边框选择弹窗（右下「边框」入口）
+
+    private var framePickerOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.62).ignoresSafeArea()
+                .onTapGesture { showFramePicker = false }
+            VStack(spacing: 0) {
+                HStack {
+                    Text("选择边框（\(xcamMode.name)独立）")
+                        .font(.system(size: 15, weight: .bold)).foregroundColor(.white)
+                    Spacer()
+                    Button { showFramePicker = false } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 21)).foregroundColor(Color.white.opacity(0.5))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.bottom, 8)
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(spacing: 7) {
+                        ForEach(frameStyles, id: \.self) { f in
+                            let selected = settings.frameOn && frameStyle == f
+                                || (!settings.frameOn && f == .none)
+                            Button {
+                                UISelectionFeedbackGenerator().selectionChanged()
+                                setFrameStyle(f)
+                                showFramePicker = false
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(f.name)
+                                            .font(.system(size: 13.5, weight: selected ? .bold : .regular))
+                                            .foregroundColor(selected ? Color.black.opacity(0.85)
+                                                             : Color.white.opacity(0.88))
+                                        Text(f.sceneNote)
+                                            .font(.system(size: 10.5))
+                                            .foregroundColor(selected ? Color.black.opacity(0.55)
+                                                             : Color.white.opacity(0.45))
+                                    }
+                                    Spacer()
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 12, weight: .heavy))
+                                            .foregroundColor(Color.black.opacity(0.8))
+                                    }
+                                }
+                                .padding(.horizontal, 14).padding(.vertical, 9)
+                                .background(RoundedRectangle(cornerRadius: 10)
+                                    .fill(selected ? palette.accent : Color.white.opacity(0.045)))
+                                .overlay(RoundedRectangle(cornerRadius: 10)
+                                    .stroke(selected ? palette.accent : Color.white.opacity(0.10), lineWidth: 1))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Button {
+                            showFramePicker = false
+                            showSettings = true
+                        } label: {
+                            Text("边框文字 / 字体 / 拍摄者设置…")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(palette.accent)
+                                .frame(maxWidth: .infinity).padding(.vertical, 11)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.bottom, 6)
+                }
+                .frame(maxHeight: 520)
+            }
+            .padding(18)
+            .background(RoundedRectangle(cornerRadius: 24).fill(Color(hk: 0x17181C)))
+            .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.12), lineWidth: 1))
+            .padding(.horizontal, 22)
+        }
+    }
+
     // MARK: - 滤镜选择弹窗（行式列表，选中品牌色底）
 
-    private func filterRow(_ name: String, selected: Bool,
+    private func filterRow(_ name: String, note: String = "", selected: Bool,
                            action: @escaping () -> Void) -> some View {
         Button {
             action()
             showFilterPicker = false
         } label: {
-            Text(name)
-                .font(.system(size: 13.5, weight: selected ? .bold : .regular))
-                .foregroundColor(selected ? Color.black.opacity(0.85) : Color.white.opacity(0.88))
-                .frame(maxWidth: .infinity).padding(.vertical, 10)
+            VStack(spacing: 2) {
+                Text(name)
+                    .font(.system(size: 13.5, weight: selected ? .bold : .regular))
+                    .foregroundColor(selected ? Color.black.opacity(0.85) : Color.white.opacity(0.88))
+                if !note.isEmpty {
+                    Text(note)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(selected ? Color.black.opacity(0.55)
+                                         : Color.white.opacity(0.45))
+                }
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: 10)
                     .fill(selected ? palette.accent : Color.white.opacity(0.045)))
                 .overlay(RoundedRectangle(cornerRadius: 10)
@@ -1897,11 +2134,11 @@ struct ContentView: View {
                                 && (settings.lutChoice == "none"
                                     || (preset.binLUTId != nil
                                         && settings.lutChoice == "bin:\(preset.binLUTId!)"))
-                            filterRow(preset.name, selected: selected) { selectPreset(preset) }
+                            filterRow(preset.name, note: preset.sceneNote, selected: selected) { selectPreset(preset) }
                         }
                         filterSectionTitle("机身内置")
                         ForEach(bodies, id: \.self) { mode in
-                            filterRow("\(mode.name) · \(mode.lutName)",
+                            filterRow("\(mode.name) · \(mode.lutName)", note: mode.filterNote,
                                       selected: !logOn && settings.lutChoice == "builtin:\(mode.rawValue)") {
                                 selectBuiltinLUT(mode)
                             }
@@ -1909,7 +2146,7 @@ struct ContentView: View {
                         if !customPresets.isEmpty {
                             filterSectionTitle("自定义滤镜")
                             ForEach(customPresets) { preset in
-                                filterRow(preset.name,
+                                filterRow(preset.name, note: "自定义 · 我的色彩配方",
                                           selected: !logOn && settings.lutChoice == "none"
                                               && settings.presetId == preset.id) {
                                     selectPreset(preset)
@@ -1923,7 +2160,7 @@ struct ContentView: View {
                         }
                         filterSectionTitle("通用胶片")
                         ForEach(FilmPreset.all) { preset in
-                            filterRow(preset.name,
+                            filterRow(preset.name, note: preset.sceneNote,
                                       selected: !logOn && settings.lutChoice == "none"
                                           && settings.presetId == preset.id) {
                                 selectPreset(preset)
@@ -1932,6 +2169,7 @@ struct ContentView: View {
                         filterSectionTitle("全部 LUT（80 条）")
                         ForEach(BinLUTs.all) { entry in
                             filterRow("\(entry.name) · \(entry.group)",
+                                      note: FilmPreset.sceneNote(forName: entry.name, id: entry.id),
                                       selected: !logOn && settings.lutChoice == "bin:\(entry.id)"
                                           && settings.presetId.isEmpty) {
                                 selectBinLUT(entry)
@@ -1940,7 +2178,7 @@ struct ContentView: View {
                         if !luts.isEmpty {
                             filterSectionTitle("导入的 LUT")
                             ForEach(luts) { lut in
-                                filterRow(lut.name,
+                                filterRow(lut.name, note: "导入 LUT · 自定义色彩",
                                           selected: !logOn && settings.lutChoice == "imported:\(lut.id)") {
                                     selectLUT(lut)
                                 }
@@ -2085,6 +2323,26 @@ struct ContentView: View {
                 .offset(y: h / 2 - 44)
             }
 
+            if Date() < zoomHUDUntil {
+                Text(String(format: "%.1f×", Double(camera.zoomFactor)))
+                    .font(.system(size: 15, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Capsule().fill(Color.black.opacity(0.55)))
+                    .overlay(Capsule().stroke(palette.accent.opacity(0.8), lineWidth: 1))
+                    .offset(y: h / 2 - 52)
+            }
+            if Date() < evHUDUntil {
+                HStack(spacing: 5) {
+                    Image(systemName: "sun.max.fill").font(.system(size: 11))
+                    Text(String(format: "EV %+.1f", Double(camera.evBias)))
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 11).padding(.vertical, 6)
+                .background(Capsule().fill(Color.black.opacity(0.55)))
+                .offset(x: w / 2 - 58, y: 0)
+            }
             if camera.countdown > 0 {
                 Text("\(camera.countdown)")
                     .font(.system(size: 96, weight: .thin, design: .serif))
@@ -2120,14 +2378,53 @@ struct ContentView: View {
             }
         }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 48)
+            DragGesture(minimumDistance: 24)
+                .onChanged { value in
+                    // 上下滑动调曝光补偿（同原相机点按后滑太阳）
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard !isPinching, abs(dy) > 24, abs(dy) > abs(dx) * 1.4 else { return }
+                    if evDragBase == nil { evDragBase = Double(camera.evBias) }
+                    let target = min(max((evDragBase ?? 0) - Double(dy) / 110.0, -3), 3)
+                    camera.evBias = Float(target)
+                    camera.applyExposure()
+                    evHUDUntil = Date().addingTimeInterval(1.2)
+                }
                 .onEnded { value in
                     let dx = value.translation.width
                     let dy = value.translation.height
+                    if evDragBase != nil {
+                        settings.evBias = Double(camera.evBias)
+                        settings.save(for: xcamMode)
+                        evDragBase = nil
+                        return
+                    }
                     guard abs(dx) > 64, abs(dx) > abs(dy) * 1.6 else { return }
                     cycleFilter(dx < 0 ? 1 : -1)
                 }
         )
+        .simultaneousGesture(
+            MagnificationGesture(minimumScaleDelta: 0.01)
+                .onChanged { scale in
+                    isPinching = true
+                    // 双指缩放连续调节镜头变焦
+                    let target = pinchBaseZoom * scale
+                    camera.setZoomContinuous(display: target)
+                    zoomHUDUntil = Date().addingTimeInterval(1.2)
+                    selectedFocal = camera.lensLabel
+                }
+                .onEnded { _ in
+                    isPinching = false
+                    pinchBaseZoom = camera.zoomFactor
+                    zoomHUDUntil = Date().addingTimeInterval(0.9)
+                    UISelectionFeedbackGenerator().selectionChanged()
+                }
+        )
+        .onTapGesture(count: 2) {
+            // 双击取景在 1× / 3× 间快速切换
+            setFocal(camera.zoomFactor < 2 ? "3×" : "1×")
+            zoomHUDUntil = Date().addingTimeInterval(0.9)
+        }
     }
 
     private func assistBadge(_ s: String) -> some View {
@@ -2280,6 +2577,25 @@ struct ContentView: View {
                         }
                         .padding(.vertical, 2)
                     }
+                    Text(shootMode.desc)
+                        .font(.system(size: 11.5)).foregroundColor(palette.dimText)
+                        .padding(.top, 2)
+                    proSection("快门声音 SHUTTER")
+                    EngravedSegmented(title: "快门声",
+                                      items: ["经典", "机械", "电子", "轻柔", "关闭"],
+                                      selection: Binding(
+                                        get: { ["classic", "mechanical", "electronic", "soft", "off"]
+                                            .firstIndex(of: shutterStyle) ?? 0 },
+                                        set: { idx in
+                                            shutterStyle = ["classic", "mechanical", "electronic", "soft", "off"][idx]
+                                            if shutterStyle != "off" {
+                                                ShutterSound.shared.play(mode: xcamMode, style: shutterStyle)
+                                            }
+                                        }),
+                                      palette: palette)
+                    Text(shutterStyle == "off" ? "已关闭快门声（系统支持时同时抑制系统快门声）。"
+                         : "点选即试听；经典为当前机身原声。")
+                        .font(.system(size: 11)).foregroundColor(palette.dimText)
                     proSection("\(xcamMode.name)预设 MODE")
                     EngravedToggle(title: "胶片颗粒", isOn: Binding(
                         get: { settings.grainOn },
@@ -2791,10 +3107,10 @@ struct SettingsSheet: View {
                         HStack {
                             EngravedLabel(text: "X CAMERA", size: 12, color: palette.bodyText, tracking: 3)
                             Spacer()
-                            Text("1.3.3").font(.system(size: 13, weight: .bold, design: .monospaced))
+                            Text("1.4.0").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("X相机 v1.3.3：柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("X相机 v1.4.0：横屏布局重排、旋转锁定下文字跟随、双指变焦、多款快门声、模式/滤镜注释、边框智能换行。柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }

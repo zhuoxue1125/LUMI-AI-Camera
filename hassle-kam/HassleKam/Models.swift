@@ -313,28 +313,28 @@ enum ShootMode: String, CaseIterable, Identifiable {
     var name: String {
         switch self {
         case .normal: return "普通"
-        case .hq: return "HQ 多帧"
-        case .hqRaw: return "HQ RAW"
-        case .up: return "UP 超高像素"
+        case .hq: return "多帧降噪"
+        case .hqRaw: return "多帧 RAW"
+        case .up: return "超高像素"
         case .fast: return "快速"
-        case .night: return "Night ART"
-        case .live: return "Live Art"
+        case .night: return "夜景长曝"
+        case .live: return "动态照片"
         case .doubleExp: return "双曝光"
-        case .pano: return "XPAN 全景"
+        case .pano: return "宽幅全景"
         }
     }
 
     var desc: String {
         switch self {
         case .normal: return "单张高质量拍摄，套用当前滤镜与相框"
-        case .hq: return "连拍 4 张平均合成，降低噪点、提升细节"
+        case .hq: return "多帧降噪：连拍 4 张平均合成，暗光更干净"
         case .hqRaw: return "同时保存 Bayer RAW（DNG）与套滤镜 JPEG"
-        case .up: return "成片 Lanczos 放大 2 倍输出"
+        case .up: return "超高像素：成片放大 2 倍输出，适合裁切放大"
         case .fast: return "速度优先，跳过相框，适合抓拍"
-        case .night: return "3 秒视频帧取亮合成，夜景光轨与提亮"
-        case .live: return "照片 + 3 秒视频，存为 Live Photo"
+        case .night: return "夜景长曝：3 秒帧合成提亮，拍光轨与暗部细节"
+        case .live: return "动态照片：照片 + 3 秒视频，存为 Live Photo"
         case .doubleExp: return "拍两张 50% 混合成一张"
-        case .pano: return "65:24 XPAN 画幅单张高像素"
+        case .pano: return "宽幅全景：65:24 电影宽幅，单张高像素"
         }
     }
 
@@ -372,6 +372,22 @@ enum FrameStyle: String, CaseIterable, Identifiable {
         case .noel: return "圣诞限定"
         }
     }
+    var sceneNote: String {
+        switch self {
+        case .none: return "纯净成片 · 不加边框"
+        case .kodak: return "胶片齿孔 · 底字信息行"
+        case .leica: return "白框红点 · 街头人文"
+        case .hasselWide: return "宽幅白框 · 风光大片"
+        case .afp: return "新闻图说 · 纪实现场"
+        case .fuji: return "红银刻字 · 胶片模拟"
+        case .kodakMarkTL: return "画面内标志 · 左上"
+        case .kodakMarkBL: return "画面内标志 · 左下"
+        case .classic: return "简约白框 · 百搭"
+        case .params: return "黑底参数 · 器材感"
+        case .luna: return "深色标志款 · 居中排版"
+        case .noel: return "红绿圆点 · 节日氛围"
+        }
+    }
     var storageKey: String { rawValue }
     static func fromStorageKey(_ key: String) -> FrameStyle? {
         allCases.first { $0.storageKey == key }
@@ -381,6 +397,35 @@ enum FrameStyle: String, CaseIterable, Identifiable {
 // MARK: - 胶片预设
 
 extension FilmPreset {
+    /// 滤镜适合场景小字注释（滤镜选择页每行名称下方显示）
+    var sceneNote: String { Self.sceneNote(forName: name, id: id) }
+    static func sceneNote(forName name: String, id: String = "") -> String {
+        let key = (name + " " + id).lowercased()
+        func has(_ words: [String]) -> Bool { words.contains { key.contains($0.lowercased()) } }
+        if has(["黑白", "acros", "tri-x", "trix", "t-max", "tmax", "mono", "bw"]) { return "街头纪实 · 建筑线条" }
+        if has(["portra", "人像", "astia", "pro neg", "proneg"]) { return "人像 · 柔和肤色" }
+        if has(["ektar", "velvia", "鲜艳", "风光", "vivid"]) { return "风光 · 蓝天绿植" }
+        if has(["cinestill", "500t", "200t", "800t"]) { return "夜景 · 霓虹灯光" }
+        if has(["vision", "eterna", "电影", "cine"]) { return "电影感 · 日常叙事" }
+        if has(["gold", "ultramax", "黄金", "金色"]) { return "日常 · 暖阳生活" }
+        if has(["kodachrome", "经典正片", "正片", "xpan"]) { return "旅行 · 复古色彩" }
+        if has(["经典负片", "classicneg"]) { return "街头 · 日常纪实" }
+        if has(["青蓝", "硅基", "cyan"]) { return "冷调 · 城市建筑" }
+        if has(["绯红", "残阳", "crimson"]) { return "黄昏 · 逆光氛围" }
+        if has(["岁月", "漂白", "bleach", "aged", "胶片", "film"]) { return "复古 · 怀旧静物" }
+        if has(["aerochrome"]) { return "红外梦境 · 创意实验" }
+        if has(["哈苏", "hassel"]) { return "自然肤色 · 通透日常" }
+        if has(["徕卡", "leica"]) { return "街头人文 · 高反差" }
+        if has(["法新社", "afp"]) { return "新闻纪实 · 现场感" }
+        if has(["富士", "fuji", "provia"]) { return "日常 · 清新通透" }
+        if has(["原图", "真实", "自然", "pure", "original", "true"]) { return "还原真实 · 后期空间大" }
+        if has(["蔡司", "zeiss"]) { return "通透锐利 · 建筑风光" }
+        if has(["强红", "墨绿", "redgreen"]) { return "浓烈色彩 · 街头招牌" }
+        if has(["黑紫", "purple"]) { return "暗调氛围 · 夜色人像" }
+        if has(["橙红", "orange"]) { return "年代感 · 暖调纪实" }
+        return "通用 · 日常随拍"
+    }
+
     /// 系列预设对应的真实 bin LUT（原版 assets/kodak_luts，80 条全内嵌）
     var binLUTId: String? {
         let map: [String: String] = [
@@ -873,7 +918,7 @@ enum FrameRenderer {
         // border = 左右/顶边宽（afp/kodak 另有顶带），bottom = 底带高
         let border: CGFloat
         let topBand: CGFloat
-        let bottom: CGFloat
+        var bottom: CGFloat
         let background: UIColor
         switch style {
         case .kodak:
@@ -905,6 +950,14 @@ enum FrameRenderer {
             return photo
         }
 
+        // 智能换行预扩高：信息行估算超过一行时底带自动加高，容纳两行排版不重叠
+        if bottom > 0 {
+            let approxCharW = max(20, w * 0.028) * 0.58
+            let infoW = CGFloat(params.count) * approxCharW
+            let availW = max(w * 0.55, w - border * 2)
+            let estLines = Int(ceil(infoW / availW))
+            if estLines > 1 { bottom += w * 0.028 * 1.45 * CGFloat(min(estLines - 1, 2)) }
+        }
         let size = CGSize(width: w + border * 2, height: photo.size.height + topBand + bottom)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -936,6 +989,52 @@ enum FrameRenderer {
                 (right as NSString).draw(at: CGPoint(x: size.width - x0 - rw, y: y),
                                          withAttributes: rightAttrs)
             }
+            /// 按可用宽度逐级缩字号，保证单行放得下
+            func fittedFont(_ text: String, base: UIFont, maxWidth: CGFloat) -> UIFont {
+                var font = base
+                while font.pointSize > base.pointSize * 0.62,
+                      (text as NSString).size(withAttributes: [.font: font]).width > maxWidth {
+                    font = textFont(size: font.pointSize * 0.92, weight: .medium)
+                }
+                return font
+            }
+            func textFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
+                text.uiFont(size: size, weight: weight)
+            }
+            /// 把信息分段按宽度贪心换行（地点等长段单独成行也不溢出）
+            func wrapParts(_ parts: [String], font: UIFont, maxWidth: CGFloat) -> [String] {
+                var lines: [String] = []
+                var cur = ""
+                for part in parts where !part.isEmpty {
+                    let cand = cur.isEmpty ? part : cur + "  " + part
+                    if (cand as NSString).size(withAttributes: [.font: font]).width <= maxWidth || cur.isEmpty {
+                        cur = cand
+                    } else {
+                        lines.append(cur); cur = part
+                    }
+                }
+                if !cur.isEmpty { lines.append(cur) }
+                return lines.isEmpty ? [""] : lines
+            }
+            /// 右对齐多行信息（智能换行+缩字号），返回占用的行数
+            @discardableResult
+            func drawParamsRight(parts: [String], rightEdge: CGFloat, y: CGFloat,
+                                 baseSize: CGFloat, color: UIColor, maxWidth: CGFloat) -> Int {
+                var font = textFont(size: baseSize, weight: .medium)
+                var lines = wrapParts(parts, font: font, maxWidth: maxWidth)
+                while lines.count > 2, font.pointSize > baseSize * 0.66 {
+                    font = textFont(size: font.pointSize * 0.9, weight: .medium)
+                    lines = wrapParts(parts, font: font, maxWidth: maxWidth)
+                }
+                for (i, line) in lines.enumerated() {
+                    let f = fittedFont(line, base: font, maxWidth: maxWidth)
+                    let lw = (line as NSString).size(withAttributes: [.font: f]).width
+                    (line as NSString).draw(
+                        at: CGPoint(x: rightEdge - lw, y: y + CGFloat(i) * baseSize * 1.42),
+                        withAttributes: [.font: f, .foregroundColor: color])
+                }
+                return lines.count
+            }
             func drawLeft(_ text: String, x: CGFloat, y: CGFloat, font: UIFont, color: UIColor, kern: CGFloat = 0) {
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: font, .foregroundColor: color, .kern: kern,
@@ -964,11 +1063,27 @@ enum FrameRenderer {
                 ctx.fill(CGRect(x: 0, y: stripTop, width: size.width, height: max(3, w * 0.006)))
                 let titleFont = text.uiFont(size: fontSize * 1.05, weight: .heavy)
                 let monoFont = text.uiFont(size: fontSize * 0.88, weight: .medium)
-                let y = stripTop + bottom * 0.42
-                drawSides(left: brand("KODAK PORTRA 400"), right: params, y: y,
-                          font: titleFont, leftColor: yellow, rightColor: cream)
+                let y = stripTop + bottom * 0.34
+                let brandStr = brand("KODAK PORTRA 400")
+                drawLeft(brandStr, x: border, y: y, font: titleFont, color: yellow)
+                let brandW = (brandStr as NSString).size(withAttributes: [.font: titleFont]).width
+                let availRight = size.width - border * 2 - brandW - fontSize * 1.2
+                let paramsW = (params as NSString).size(
+                    withAttributes: [.font: textFont(size: fontSize * 0.88, weight: .medium)]).width
+                var nextY = y + fontSize * 1.45
+                if paramsW <= availRight {
+                    // 放得下：与品牌同行右对齐
+                    drawParamsRight(parts: paramParts, rightEdge: size.width - border, y: y + fontSize * 0.12,
+                                    baseSize: fontSize * 0.88, color: cream, maxWidth: availRight)
+                } else {
+                    // 放不下：信息整行换到下一行右对齐（智能换行，不与品牌字重叠）
+                    let used = drawParamsRight(parts: paramParts, rightEdge: size.width - border, y: nextY,
+                                               baseSize: fontSize * 0.88, color: cream,
+                                               maxWidth: size.width - border * 2)
+                    nextY += CGFloat(used) * fontSize * 1.42
+                }
                 drawSides(left: subOverride.isEmpty ? "▶ 12A   \(aspectText)" : subOverride, right: dateText,
-                          y: y + fontSize * 1.35, font: monoFont,
+                          y: nextY, font: monoFont,
                           leftColor: yellow.withAlphaComponent(0.85),
                           rightColor: cream.withAlphaComponent(0.75))
             case .leica:
@@ -988,11 +1103,10 @@ enum FrameRenderer {
                              font: text.uiFont(size: fontSize * 0.78, weight: .regular),
                              color: UIColor(white: 0.45, alpha: 1))
                 }
-                let monoFont = text.uiFont(size: fontSize * 0.86, weight: .regular)
-                let right = [aspectText, params].filter { !$0.isEmpty }.joined(separator: "  ")
-                let rw = (right as NSString).size(withAttributes: [.font: monoFont]).width
-                drawLeft(right, x: size.width - border - rw, y: dotCenterY - fontSize * 0.55,
-                         font: monoFont, color: UIColor(white: 0.42, alpha: 1))
+                drawParamsRight(parts: [aspectText] + paramParts, rightEdge: size.width - border,
+                                y: dotCenterY - fontSize * 0.55, baseSize: fontSize * 0.86,
+                                color: UIColor(white: 0.42, alpha: 1),
+                                maxWidth: size.width * 0.58)
             case .hasselWide:
                 // 宽幅白框：细黑内线 + 衬线标题 + 参数条
                 UIColor(white: 0.12, alpha: 1).setStroke()
@@ -1012,11 +1126,10 @@ enum FrameRenderer {
                     : text.uiFont(size: fontSize * 1.02, weight: .semibold)
                 drawLeft(brand("HASSELBLAD  XPan"), x: border + dotR * 2 + fontSize * 0.4,
                          y: midY - fontSize * 0.60, font: titleFont, color: ink, kern: fontSize * 0.10)
-                let monoFont = text.uiFont(size: fontSize * 0.86, weight: .regular)
-                let right = [aspectText, params].filter { !$0.isEmpty }.joined(separator: "  ")
-                let rw = (right as NSString).size(withAttributes: [.font: monoFont]).width
-                drawLeft(right, x: size.width - border - rw, y: midY - fontSize * 0.55,
-                         font: monoFont, color: UIColor(white: 0.42, alpha: 1))
+                drawParamsRight(parts: [aspectText] + paramParts, rightEdge: size.width - border,
+                                y: midY - fontSize * 0.55, baseSize: fontSize * 0.86,
+                                color: UIColor(white: 0.42, alpha: 1),
+                                maxWidth: size.width * 0.56)
             case .afp:
                 // 新闻白边：顶带蓝字 AFP + 蓝线 + 日期，底带图说式参数
                 let blue = UIColor(red: 0.0, green: 0.34, blue: 0.66, alpha: 1)
@@ -1036,10 +1149,12 @@ enum FrameRenderer {
                 ctx.fill(CGRect(x: border, y: topBand - max(4, w * 0.007),
                                 width: w, height: max(4, w * 0.007)))
                 let capFont = text.uiFont(size: fontSize * 0.92, weight: .regular)
-                drawSides(left: subOverride.isEmpty ? "\(modeName.isEmpty ? "法新社" : modeName)\(aspectText.isEmpty ? "" : " · \(aspectText)")" : subOverride,
-                          right: params, y: stripTop + bottom * 0.34,
-                          font: capFont, leftColor: ink,
-                          rightColor: UIColor(white: 0.42, alpha: 1))
+                let capLeft = subOverride.isEmpty ? "\(modeName.isEmpty ? "法新社" : modeName)\(aspectText.isEmpty ? "" : " · \(aspectText)")" : subOverride
+                drawLeft(capLeft, x: border, y: stripTop + bottom * 0.30, font: capFont, color: ink)
+                drawParamsRight(parts: paramParts, rightEdge: size.width - border,
+                                y: stripTop + bottom * 0.30, baseSize: fontSize * 0.92,
+                                color: UIColor(white: 0.42, alpha: 1),
+                                maxWidth: size.width * 0.62)
             case .fuji:
                 // 红银框：银白底 + 红色 FUJIFILM 刻字 + 参数条
                 let red = UIColor(red: 0.85, green: 0.05, blue: 0.10, alpha: 1)
@@ -1054,12 +1169,14 @@ enum FrameRenderer {
                 drawLeft(subOverride.isEmpty ? "FILM SIMULATION" : subOverride, x: border, y: midY + fontSize * 0.55,
                          font: subFont, color: silver, kern: fontSize * 0.14)
                 let monoFont = text.uiFont(size: fontSize * 0.86, weight: .regular)
-                let right = [aspectText, params].filter { !$0.isEmpty }.joined(separator: "  ")
-                let rw = (right as NSString).size(withAttributes: [.font: monoFont]).width
-                drawLeft(right, x: size.width - border - rw, y: midY - fontSize * 0.55,
-                         font: monoFont, color: UIColor(white: 0.38, alpha: 1))
+                let usedLines = drawParamsRight(parts: [aspectText] + paramParts,
+                                                rightEdge: size.width - border,
+                                                y: midY - fontSize * 0.55, baseSize: fontSize * 0.86,
+                                                color: UIColor(white: 0.38, alpha: 1),
+                                                maxWidth: size.width * 0.60)
                 drawLeft(dateText, x: size.width - border - (dateText as NSString).size(withAttributes: [.font: monoFont]).width,
-                         y: midY + fontSize * 0.55, font: monoFont, color: silver)
+                         y: midY - fontSize * 0.55 + CGFloat(usedLines) * fontSize * 1.42,
+                         font: monoFont, color: silver)
             case .kodakMarkTL, .kodakMarkBL:
                 // 无边框，标志直接印于画面内（左上/左下），下方小字参数
                 let yellow = UIColor(red: 1.0, green: 0.78, blue: 0.05, alpha: 1)
@@ -1071,14 +1188,19 @@ enum FrameRenderer {
                                         color: UIColor.black.withAlphaComponent(0.65).cgColor)
                 drawLeft(brand("KODAK"), x: inset, y: titleY, font: titleFont, color: yellow,
                          kern: fontSize * 0.08)
-                drawLeft(params, x: inset, y: titleY + fontSize * 1.55, font: monoFont,
-                         color: UIColor.white.withAlphaComponent(0.92))
+                let markLines = wrapParts(paramParts, font: monoFont, maxWidth: size.width - inset * 2)
+                for (i, line) in markLines.enumerated() {
+                    drawLeft(line, x: inset, y: titleY + fontSize * 1.55 + CGFloat(i) * fontSize * 1.3,
+                             font: monoFont, color: UIColor.white.withAlphaComponent(0.92))
+                }
                 ctx.cgContext.setShadow(offset: .zero, blur: 0, color: nil)
             case .classic:
                 let font = text.uiFont(size: fontSize, weight: .medium)
-                let y = stripTop + (bottom - fontSize) / 2.2
-                drawSides(left: brand("X相机") + (aspectText.isEmpty ? "" : " · \(aspectText)"), right: params, y: y,
-                          font: font, leftColor: ink, rightColor: ink)
+                let y = stripTop + bottom * 0.30
+                drawLeft(brand("X相机") + (aspectText.isEmpty ? "" : " · \(aspectText)"),
+                         x: border, y: y, font: font, color: ink)
+                drawParamsRight(parts: paramParts, rightEdge: size.width - border, y: y,
+                                baseSize: fontSize, color: ink, maxWidth: size.width * 0.66)
             case .noel:
                 let radius = max(4, w * 0.008)
                 let spacing = max(24, w * 0.038)
@@ -1095,23 +1217,32 @@ enum FrameRenderer {
                     index += 1
                 }
                 let font = text.uiFont(size: fontSize, weight: .medium)
-                let y = stripTop + bottom * 0.48
-                drawSides(left: brand("X相机") + (aspectText.isEmpty ? "" : " · \(aspectText)"), right: params, y: y,
-                          font: font, leftColor: red, rightColor: ink)
+                let y = stripTop + bottom * 0.44
+                drawLeft(brand("X相机") + (aspectText.isEmpty ? "" : " · \(aspectText)"),
+                         x: border, y: y, font: font, color: red)
+                drawParamsRight(parts: paramParts, rightEdge: size.width - border, y: y,
+                                baseSize: fontSize, color: ink, maxWidth: size.width * 0.66)
             case .params:
                 let font = text.uiFont(size: fontSize * 0.92, weight: .medium)
                 let orange = UIColor(red: 1.0, green: 0.55, blue: 0.10, alpha: 1)
-                let y = stripTop + (bottom - fontSize) / 2.2
-                drawSides(left: brand("X CAMERA"), right: params, y: y,
-                          font: font, leftColor: orange, rightColor: .white)
-                drawCentered(aspectText, y: y, font: font, color: UIColor(white: 0.65, alpha: 1))
+                let y = stripTop + bottom * 0.28
+                drawLeft(brand("X CAMERA") + (aspectText.isEmpty ? "" : "  \(aspectText)"),
+                         x: border, y: y, font: font, color: orange)
+                drawParamsRight(parts: paramParts, rightEdge: size.width - border, y: y,
+                                baseSize: fontSize * 0.92, color: .white,
+                                maxWidth: size.width * 0.64)
             case .luna:
                 let titleFont = text.uiFont(size: fontSize * 1.35, weight: .semibold)
                 drawCentered(brand("X CAMERA"), y: stripTop + bottom * 0.16,
                              font: titleFont, color: .white, kern: fontSize * 0.35)
                 let subFont = text.uiFont(size: fontSize * 0.8, weight: .regular)
-                drawCentered(subOverride.isEmpty ? [aspectText, params].filter { !$0.isEmpty }.joined(separator: "  ·  ") : subOverride, y: stripTop + bottom * 0.58,
-                             font: subFont, color: UIColor(white: 0.7, alpha: 1), kern: fontSize * 0.06)
+                let lunaParts = subOverride.isEmpty ? [aspectText] + paramParts : [subOverride]
+                let lunaLines = wrapParts(lunaParts, font: subFont, maxWidth: size.width - border * 2)
+                for (i, line) in lunaLines.enumerated() {
+                    drawCentered(line, y: stripTop + bottom * 0.54 + CGFloat(i) * fontSize * 1.35,
+                                 font: fittedFont(line, base: subFont, maxWidth: size.width - border * 2),
+                                 color: UIColor(white: 0.7, alpha: 1), kern: fontSize * 0.06)
+                }
             case .none:
                 break
             }
