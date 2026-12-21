@@ -180,6 +180,7 @@ struct SkinIcon: View {
     let mode: XCamMode
     var size: CGFloat = 44
     var body: some View {
+        GeometryReader { geo in
         ZStack {
             switch mode {
             case .kodak:
@@ -242,6 +243,7 @@ struct EngravedLabel: View {
 struct LeatherView: View {
     let palette: HKPalette
     var body: some View {
+        GeometryReader { geo in
         ZStack {
             LinearGradient(colors: [palette.bodyTop, palette.bodyBottom],
                            startPoint: .top, endPoint: .bottom)
@@ -275,6 +277,7 @@ struct LeatherView: View {
 struct MetalPlateView: View {
     let palette: HKPalette
     var body: some View {
+        GeometryReader { geo in
         ZStack {
             LinearGradient(colors: [palette.plateTop, palette.plateMid, palette.plateBottom],
                            startPoint: .top, endPoint: .bottom)
@@ -304,6 +307,7 @@ struct ScrewView: View {
     var size: CGFloat = 9
     var angle: Double = 35
     var body: some View {
+        GeometryReader { geo in
         ZStack {
             Circle().fill(LinearGradient(colors: [Color(hk: 0xC9CBCD), Color(hk: 0x6E7174)],
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -534,6 +538,7 @@ struct ShutterButton: View {
     @State private var bursting = false
 
     var body: some View {
+        GeometryReader { geo in
         ZStack {
             Circle().fill(LinearGradient(colors: [Color(hk: 0x2C2D2F), Color(hk: 0x0E0F10)],
                                          startPoint: .top, endPoint: .bottom))
@@ -872,6 +877,7 @@ struct SplashView: View {
     @State private var lineWidth: CGFloat = 0
     @State private var subOpacity: Double = 0
     var body: some View {
+        GeometryReader { geo in
         ZStack {
             Color.black.ignoresSafeArea()
             VStack(spacing: 18) {
@@ -973,7 +979,19 @@ struct ContentView: View {
     @State private var manualFocusValue = 0.5
     @State private var splashToken = 0
     @State private var deviceOrientation: UIDeviceOrientation = .portrait
-    private var isLandscapeUI: Bool { deviceOrientation.isLandscape }
+    @State private var interfaceIsLandscape = false
+    /// 横屏布局：设备横握或界面已横屏都走左取景右控制列
+    private var isLandscapeUI: Bool { deviceOrientation.isLandscape || interfaceIsLandscape }
+    /// 界面未随握持旋转（方向锁定等）时，整套取景 UI 手动旋转的角度；
+    /// 界面已横屏时为 0，避免双重旋转。landscapeLeft（机顶朝左）顺时针 90°。
+    private var controlRotation: Double {
+        guard !interfaceIsLandscape else { return 0 }
+        switch deviceOrientation {
+        case .landscapeLeft: return 90
+        case .landscapeRight: return -90
+        default: return 0
+        }
+    }
 
     private let bodies: [XCamMode] = [.kodak, .leica, .hassel, .afp, .fuji]
     private let aspects: [AspectMode] = [.portrait34, .film32, .x2d, .wide, .xpan, .square]
@@ -1019,6 +1037,7 @@ struct ContentView: View {
     }
 
     var body: some View {
+        GeometryReader { geo in
         ZStack {
             Color.black.ignoresSafeArea()
             switch phase {
@@ -1074,6 +1093,11 @@ struct ContentView: View {
                       allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data],
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { importLUTs(urls) }
+        }
+        .onAppear { interfaceIsLandscape = geo.size.width > geo.size.height }
+        .onChange(of: geo.size) { size in
+            interfaceIsLandscape = size.width > size.height
+        }
         }
     }
 
@@ -1373,6 +1397,17 @@ struct ContentView: View {
     // MARK: - Camera screen
 
     private var cameraView: some View {
+        GeometryReader { geo in
+            cameraContent
+                .frame(width: controlRotation == 0 ? geo.size.width : geo.size.height,
+                       height: controlRotation == 0 ? geo.size.height : geo.size.width)
+                .rotationEffect(.degrees(controlRotation))
+                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                .animation(.easeInOut(duration: 0.3), value: controlRotation)
+        }
+    }
+
+    private var cameraContent: some View {
         ZStack(alignment: .bottom) {
             LeatherView(palette: palette).ignoresSafeArea()
             // 安卓实机布局：顶部胶囊栏 → 品牌刻字 → 取景框 → 模式胶囊+焦段
@@ -1971,11 +2006,14 @@ struct ContentView: View {
         ZStack {
             Color(hk: 0x0A0B0C)
             if let img = camera.previewImage {
+                // 整套 UI 手动旋转时预览反向抵消，画面保持正向（连接旋转已校正）
                 Image(uiImage: img)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: w, height: h)
+                    .frame(width: controlRotation == 0 ? w : h,
+                           height: controlRotation == 0 ? h : w)
                     .clipped()
+                    .rotationEffect(.degrees(-controlRotation))
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "camera.fill")
@@ -2624,6 +2662,7 @@ struct SettingsSheet: View {
     }
 
     var body: some View {
+        GeometryReader { geo in
         ZStack {
             LeatherView(palette: palette).ignoresSafeArea()
             ScrollView(showsIndicators: false) {
@@ -2759,10 +2798,10 @@ struct SettingsSheet: View {
                         HStack {
                             EngravedLabel(text: "X CAMERA", size: 12, color: palette.bodyText, tracking: 3)
                             Spacer()
-                            Text("1.3.2").font(.system(size: 13, weight: .bold, design: .monospaced))
+                            Text("1.3.3").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("X相机 v1.3.2：柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("X相机 v1.3.3：柯达 / 徕卡 / 哈苏 / 法新社 / 富士五机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
@@ -2982,6 +3021,7 @@ struct GallerySheet: View {
                            GridItem(.flexible(), spacing: 3)]
 
     var body: some View {
+        GeometryReader { geo in
         ZStack {
             Color.black.ignoresSafeArea()
             if let asset = selected {
