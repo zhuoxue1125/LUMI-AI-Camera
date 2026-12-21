@@ -208,6 +208,18 @@ enum XCamMode: String, CaseIterable, Identifiable {
                            grain: 0.04, vignette: 0.12),
                 FilmPreset(id: "xcam_f_acros", name: "ACROS 黑白", contrast: 1.18, mono: true,
                            grain: 0.05, vignette: 0.24),
+                FilmPreset(id: "xcam_f_nostalgic", name: "怀旧负片 Nostalgic Neg", saturation: 1.02, contrast: 1.08,
+                           brightness: 0.01, temperature: 6950, tint: 9, vibrance: 0.10, fade: 0.04, grain: 0.04, vignette: 0.14),
+                FilmPreset(id: "xcam_f_realaace", name: "REALA ACE", saturation: 1.10, contrast: 1.10,
+                           temperature: 6400, tint: 2, vibrance: 0.16, grain: 0.025, vignette: 0.10),
+                FilmPreset(id: "xcam_f_astia", name: "ASTIA 柔和", saturation: 1.08, contrast: 0.98,
+                           brightness: 0.02, temperature: 6650, tint: 5, vibrance: 0.10, grain: 0.02, vignette: 0.08),
+                FilmPreset(id: "xcam_f_pronegstd", name: "PRO Neg.Std 人像", saturation: 0.96, contrast: 1.00,
+                           brightness: 0.025, temperature: 6700, tint: 5, vibrance: 0.07, grain: 0.025, vignette: 0.08),
+                FilmPreset(id: "xcam_f_proneghi", name: "PRO Neg.Hi", saturation: 1.04, contrast: 1.10,
+                           temperature: 6550, tint: 4, vibrance: 0.12, grain: 0.03, vignette: 0.10),
+                FilmPreset(id: "xcam_f_bleach", name: "ETERNA 漂白", saturation: 0.58, contrast: 1.16,
+                           brightness: 0.01, temperature: 6150, tint: -6, fade: 0.05, grain: 0.05, vignette: 0.18),
             ]
         }
     }
