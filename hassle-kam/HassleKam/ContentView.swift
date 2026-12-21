@@ -1224,6 +1224,7 @@ struct ContentView: View {
     @AppStorage("xcam.hdrOn") private var hdrOn = true
     @State private var showSkinPicker = false
     @State private var showFilterPicker = false
+    @State private var showDarkroom = false
     @State private var showFramePicker = false
     @State private var framePreviews: [FrameStyle: UIImage] = [:]
     @State private var showFrameTextInPicker = false
@@ -1266,7 +1267,7 @@ struct ContentView: View {
 
     private let bodies: [XCamMode] = [.kodak, .leica, .hassel, .afp, .fuji]
     private let aspects: [AspectMode] = [.portrait34, .film32, .x2d, .wide, .xpan, .square]
-    private let modes: [ShootMode] = [.normal, .hq, .hqRaw, .up, .fast, .night, .live, .doubleExp, .pano]
+    private let modes: [ShootMode] = [.normal, .hq, .hqRaw, .up, .fast, .night, .live, .doubleExp, .pano, .halfFrame]
     private let frameStyles: [FrameStyle] = [.kodak, .leica, .hasselWide, .afp, .fuji, .kodakMarkTL, .kodakMarkBL, .classic, .params, .luna, .noel, .none]
 
     private var xcamMode: XCamMode { XCamMode(rawValue: currentModeKey) ?? .kodak }
@@ -1388,6 +1389,7 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showSettings) { settingsSheet }
         .sheet(isPresented: $showGallery) { gallerySheet }
+        .sheet(isPresented: $showDarkroom) { DarkroomView() }
         .fileImporter(isPresented: $importingLUT,
                       allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data, UTType(filenameExtension: "bin") ?? .data],
                       allowsMultipleSelection: true) { result in
@@ -2685,6 +2687,9 @@ struct ContentView: View {
                             }
                         }
                         filterRow("＋ 导入 .cube / .bin LUT", selected: false) { importingLUT = true }
+                        filterRow("胶片冲洗暗房 · 81波段光谱", note: "导入冲洗/放大机/片边/观片台", selected: false) {
+                            showDarkroom = true
+                        }
                         if !hiddenLUTs.isEmpty {
                             filterRow("恢复已删除的内置滤镜（\(hiddenLUTs.count)）", selected: false) {
                                 restoreHiddenLUTs()
@@ -2890,6 +2895,17 @@ struct ContentView: View {
                     EngravedLabel(text: "DOUBLE EXPOSURE", size: 8, color: palette.accent, tracking: 2.4)
                     Text("双重曝光 · 第 \(camera.doubleExpStage) 次，再按快门叠加")
                         .font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
+                }
+                if shootMode == .halfFrame {
+                    VStack {
+                        Spacer()
+                        Text(camera.halfFrameStage == 0 ? "半格组 · 拍第一张" : "半格组 · 第一张已暂存，拍第二张合成")
+                            .font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(Capsule().fill(Color.black.opacity(0.55)))
+                        Spacer().frame(height: 90)
+                    }
+                    Rectangle().fill(Color.white.opacity(0.5)).frame(width: 1.5)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.55)))

@@ -50,6 +50,7 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var isCapturing = false
     @Published var countdown = 0
     @Published var doubleExpStage = 0
+    @Published var halfFrameStage = 0
     @Published var lastThumbnail: UIImage?
     /// 显影动画用成片图 + 触发计数（保存成功后递增）
     @Published var developImage: UIImage?
@@ -178,6 +179,7 @@ final class CameraManager: NSObject, ObservableObject {
     private var burstTimer: Timer?
     private var intervalTimer: Timer?
     private var doubleExpFirst: CIImage?
+    private var halfFrameFirst: UIImage?
     nonisolated(unsafe) private var lastHistogramTime: CFTimeInterval = 0
 
     // Live Art 待配对状态
@@ -745,6 +747,8 @@ final class CameraManager: NSObject, ObservableObject {
             captureLive()
         case .doubleExp:
             captureDoubleExp()
+        case .halfFrame:
+            captureHalfFrame()
         }
     }
 
@@ -1006,6 +1010,45 @@ final class CameraManager: NSObject, ObservableObject {
                 self.doubleExpFirst = processed
                 self.doubleExpStage = 1
                 self.statusText = "双曝光第一张已暂存，再拍一张完成混合"
+                self.endBusy()
+            }
+        }
+    }
+
+    // MARK: 半格组（两张并排印同一格）
+    private func captureHalfFrame() {
+        beginBusy()
+        capturePhotoData(quality: .quality, rawMode: .none, highResolution: true) { [weak self] result in
+            guard let self else { return }
+            guard let data = result.processedData, let ci = self.ciImage(from: data) else {
+                self.statusText = "半格拍摄失败"
+                self.endBusy()
+                return
+            }
+            let processed = ImagePipeline.apply(
+                ImagePipeline.crop(ci, ratio: self.effectiveRatio),
+                preset: self.preset, lut: self.lut, intensity: self.lutIntensity,
+                grain: self.grainAmount, postAdjust: self.postAdjustLUT)
+            let ctx = CIContext()
+            guard let cg = ctx.createCGImage(processed, from: processed.extent) else {
+                self.statusText = "半格处理失败"; self.endBusy(); return
+            }
+            let image = UIImage(cgImage: cg)
+            if let first = self.halfFrameFirst {
+                self.halfFrameFirst = nil
+                self.halfFrameStage = 0
+                let composite = SpectralDarkroom.halfFrameComposite(first, image, label: "HALF FRAME")
+                if let compCI = CIImage(image: composite) {
+                    self.processAndSave(ci: compCI, metadata: result.metadata, applyFrame: false,
+                                        aspectOverride: nil, upscaleFactor: nil, alreadyProcessed: true,
+                                        extraRawData: nil, message: "半格组已合成保存") { [weak self] in
+                        self?.endBusy()
+                    }
+                } else { self.endBusy() }
+            } else {
+                self.halfFrameFirst = image
+                self.halfFrameStage = 1
+                self.statusText = "半格第一张已暂存，再拍第二张合成"
                 self.endBusy()
             }
         }

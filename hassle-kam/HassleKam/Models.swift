@@ -287,7 +287,7 @@ struct ModeSettings: Codable, Equatable {
 }
 
 enum ShootMode: String, CaseIterable, Identifiable {
-    case normal, hq, hqRaw, up, fast, night, live, doubleExp, pano
+    case normal, hq, hqRaw, up, fast, night, live, doubleExp, pano, halfFrame
     var id: String { rawValue }
     var storageKey: String { rawValue }
     static func fromStorageKey(_ key: String) -> ShootMode? { ShootMode(rawValue: key) }
@@ -303,6 +303,7 @@ enum ShootMode: String, CaseIterable, Identifiable {
         case .live: return "动态照片"
         case .doubleExp: return "双曝光"
         case .pano: return "宽幅全景"
+        case .halfFrame: return "半格组"
         }
     }
 
@@ -317,6 +318,7 @@ enum ShootMode: String, CaseIterable, Identifiable {
         case .live: return "动态照片：照片 + 3 秒视频，存为 Live Photo"
         case .doubleExp: return "拍两张 50% 混合成一张"
         case .pano: return "宽幅全景：65:24 电影宽幅，单张高像素"
+        case .halfFrame: return "半格组：拍两张并排印在同一格胶片上"
         }
     }
 
@@ -331,6 +333,7 @@ enum ShootMode: String, CaseIterable, Identifiable {
         case .live: return "livephoto"
         case .doubleExp: return "square.on.square"
         case .pano: return "pano.fill"
+        case .halfFrame: return "rectangle.split.2x1"
         }
     }
 }
