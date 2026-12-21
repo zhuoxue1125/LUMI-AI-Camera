@@ -1030,7 +1030,7 @@ struct ContentView: View {
     @StateObject private var motionOrientation = MotionOrientationMonitor()
 
     private enum Phase { case picker, camera }
-    @State private var phase: Phase = .camera  // 启动直接进取景，无开屏动画
+    @State private var phase: Phase = .camera  // 冷启动直接进上次机身取景（currentModeKey 持久化），选择机身页只从左上入口手动进
 
     // 当前机身模式 + 该模式独立设置（每模式一份 ModeSettings，UserDefaults 按模式存）
     @AppStorage("xcam.currentMode") private var currentModeKey = "kodak"
@@ -1152,6 +1152,7 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            phase = .camera  // 大退重开也直进上次机身取景，不回选择机身页
             UIDevice.current.beginGeneratingDeviceOrientationNotifications()
             motionOrientation.start()
             deviceOrientation = autoLandscape ? motionOrientation.orientation : .portrait
@@ -1302,6 +1303,9 @@ struct ContentView: View {
 
     /// 切机身模式：先把当前模式（含实时 EV）存好，再载入目标模式自己的设置。
     private func setBody(_ mode: XCamMode, enterCamera: Bool) {
+        // 记住上次机身：立即落盘，冷启动直进该机身取景
+        currentModeKey = mode.rawValue
+        UserDefaults.standard.set(mode.rawValue, forKey: "xcam.currentMode")
         if mode != xcamMode {
             var outgoing = settings
             outgoing.evBias = Double(camera.evBias)
