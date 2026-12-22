@@ -780,7 +780,9 @@ final class CameraManager: NSObject, ObservableObject {
             statusText = "正在处理上一张…"
             return
         }
-        if livePhotoEnabled, mode == .normal || mode == .fast {
+        // 开关以持久化值为准：设置页/顶部面板任一处关闭都立即生效
+        livePhotoEnabled = UserDefaults.standard.bool(forKey: "xcam.livePhoto")
+        if livePhotoEnabled, mode == .normal || mode == .fast || mode == .live {
             captureLive()
             return
         }
@@ -804,7 +806,9 @@ final class CameraManager: NSObject, ObservableObject {
         case .night:
             captureNight()
         case .live:
-            captureLive()
+            // Live 已关闭却仍停在 Live 模式：按普通拍照，不再出实况
+            captureSingle(quality: .quality, applyFrame: true, aspectOverride: nil,
+                          upscaleFactor: nil, allowProRAW: true, message: "已保存到相册")
         case .doubleExp:
             captureDoubleExp()
         case .halfFrame:

@@ -1079,6 +1079,43 @@ struct FrameTextSettings: Codable, Equatable {
         let base = UIFont.systemFont(ofSize: size, weight: weight)
         return UIFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: size)
     }
+
+    /// 水印 Logo 品牌字近似字形：设计/字重/斜体/宽窄按品牌特征（系统字体近似，非商标字体）
+    static func logoUIFont(_ name: String, size: CGFloat) -> UIFont {
+        func make(_ weight: UIFont.Weight, _ design: UIFontDescriptor.SystemDesign = .default,
+                  italic: Bool = false, condensed: Bool = false, expanded: Bool = false) -> UIFont {
+            var desc = UIFont.systemFont(ofSize: size, weight: weight).fontDescriptor
+            if let d = desc.withDesign(design) { desc = d }
+            var traits = desc.symbolicTraits
+            if italic { traits.insert(.traitItalic) }
+            if condensed { traits.insert(.traitCondensed) }
+            if expanded { traits.insert(.traitExpanded) }
+            if let d = desc.withSymbolicTraits(traits) { desc = d }
+            return UIFont(descriptor: desc, size: size)
+        }
+        switch name.uppercased() {
+        case "SONY", "ZEISS", "ARRI", "OLYMPUS": return make(.bold, expanded: true)
+        case "SIGMA", "RICOH", "FUJIFILM", "AFP": return make(.heavy)
+        case "APPLE": return make(.semibold, .rounded)
+        case "KODAK": return make(.heavy, .rounded, italic: true)
+        case "PANASONIC", "INSTA360", "GOPRO", "NIKON", "LUMIX": return make(.heavy, italic: true)
+        case "DJI": return make(.heavy, italic: true, condensed: true)
+        case "LEICA": return make(.semibold, .serif)
+        case "CANON": return make(.bold, .serif, italic: true)
+        case "POLAROID": return UIFont(name: "SnellRoundhand-Bold", size: size * 1.15) ?? make(.bold, .serif, italic: true)
+        case "HASSELBLAD": return make(.medium, expanded: true)
+        default: return make(.semibold)
+        }
+    }
+    /// 品牌字距（相对字号）
+    static func logoKern(_ name: String, size: CGFloat) -> CGFloat {
+        switch name.uppercased() {
+        case "LEICA", "HASSELBLAD", "SONY": return size * 0.22
+        case "ZEISS", "ARRI", "OLYMPUS", "FUJIFILM": return size * 0.12
+        case "RICOH", "SIGMA", "AFP": return size * 0.06
+        default: return 0
+        }
+    }
 }
 
 // MARK: - 相框绘制（全部代码自绘，文字致敬，不使用商标 logo 图）
@@ -1232,6 +1269,11 @@ enum FrameRenderer {
             func textFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
                 text.uiFont(size: size, weight: weight)
             }
+            /// 品牌行字体：选了 Logo 用该品牌近似字形，自定义品牌字用所选边框字体
+            func brandFont(_ fallback: String, size: CGFloat) -> UIFont {
+                if !brandOverride.isEmpty { return text.uiFont(size: size, weight: .heavy) }
+                return FrameTextSettings.logoUIFont(text.logoChoice.isEmpty ? fallback : text.logoChoice, size: size)
+            }
             /// 把信息分段按宽度贪心换行（地点等长段单独成行也不溢出）
             func wrapParts(_ parts: [String], font: UIFont, maxWidth: CGFloat) -> [String] {
                 var lines: [String] = []
@@ -1292,7 +1334,7 @@ enum FrameRenderer {
                 yellow.setFill()
                 ctx.fill(CGRect(x: 0, y: topBand - max(3, w * 0.006), width: size.width, height: max(3, w * 0.006)))
                 ctx.fill(CGRect(x: 0, y: stripTop, width: size.width, height: max(3, w * 0.006)))
-                let titleFont = text.uiFont(size: fontSize * 1.05, weight: .heavy)
+                let titleFont = brandFont("Kodak", size: fontSize * 1.05)
                 let monoFont = text.uiFont(size: fontSize * 0.88, weight: .medium)
                 let y = stripTop + bottom * 0.30
                 let brandStr = brand("KODAK PORTRA 400")
@@ -1325,7 +1367,7 @@ enum FrameRenderer {
                 red.setFill()
                 ctx.cgContext.fillEllipse(in: CGRect(x: border, y: dotCenterY - dotR,
                                                      width: dotR * 2, height: dotR * 2))
-                let titleFont = text.uiFont(size: fontSize * 1.08, weight: .semibold)
+                let titleFont = brandFont("Leica", size: fontSize * 1.08)
                 drawLeft(brand("Leica M9"), x: border + dotR * 2 + fontSize * 0.45,
                          y: dotCenterY - fontSize * 0.62, font: titleFont, color: ink, kern: fontSize * 0.04)
                 if !subOverride.isEmpty {
@@ -1352,9 +1394,7 @@ enum FrameRenderer {
                 orange.setFill()
                 ctx.cgContext.fillEllipse(in: CGRect(x: border, y: midY - dotR,
                                                      width: dotR * 2, height: dotR * 2))
-                let titleFont = text.fontChoice == "default"
-                    ? FrameTextSettings(fontChoice: "serif").uiFont(size: fontSize * 1.02, weight: .semibold)
-                    : text.uiFont(size: fontSize * 1.02, weight: .semibold)
+                let titleFont = brandFont("HASSELBLAD", size: fontSize * 1.02)
                 drawLeft(brand("HASSELBLAD"), x: border + dotR * 2 + fontSize * 0.4,
                          y: midY - fontSize * 0.60, font: titleFont, color: ink, kern: fontSize * 0.10)
                 drawParamsRight(parts: [aspectText] + paramParts, rightEdge: size.width - border,
@@ -1364,7 +1404,7 @@ enum FrameRenderer {
             case .afp:
                 // 新闻白边：顶带蓝字 AFP + 蓝线 + 日期，底带图说式参数
                 let blue = UIColor(red: 0.0, green: 0.34, blue: 0.66, alpha: 1)
-                let titleFont = text.uiFont(size: fontSize * 1.55, weight: .heavy)
+                let titleFont = brandFont("AFP", size: fontSize * 1.55)
                 drawLeft(brand("AFP"), x: border, y: topBand * 0.16, font: titleFont, color: blue,
                          kern: fontSize * 0.06)
                 let subFont = text.uiFont(size: fontSize * 0.92, weight: .semibold)
@@ -1392,7 +1432,7 @@ enum FrameRenderer {
                 let silver = UIColor(white: 0.62, alpha: 1)
                 red.setFill()
                 ctx.fill(CGRect(x: 0, y: stripTop, width: size.width, height: max(3, w * 0.005)))
-                let titleFont = text.uiFont(size: fontSize * 1.12, weight: .heavy)
+                let titleFont = brandFont("FUJIFILM", size: fontSize * 1.12)
                 let midY = stripTop + bottom * 0.52
                 drawLeft(brand("FUJIFILM"), x: border, y: midY - fontSize * 0.62,
                          font: titleFont, color: red, kern: fontSize * 0.10)
@@ -1416,7 +1456,7 @@ enum FrameRenderer {
                 drawLeft("GR", x: border + fontSize * 0.32, y: midY - fontSize * 0.42,
                          font: text.uiFont(size: fontSize * 0.95, weight: .heavy), color: .black)
                 drawLeft(brand("RICOH"), x: border + fontSize * 2.15, y: midY - fontSize * 0.55,
-                         font: text.uiFont(size: fontSize * 1.05, weight: .heavy), color: .white, kern: fontSize * 0.08)
+                         font: brandFont("RICOH", size: fontSize * 1.05), color: .white, kern: fontSize * 0.08)
                 drawParamsRight(parts: [aspectText] + paramParts, rightEdge: size.width - border,
                                 y: midY - fontSize * 0.45, baseSize: fontSize * 0.86,
                                 color: UIColor(white: 0.78, alpha: 1), maxWidth: size.width * 0.54)
@@ -1424,7 +1464,7 @@ enum FrameRenderer {
                 let cyan = UIColor(red: 0.16, green: 0.78, blue: 0.82, alpha: 1)
                 let midY = stripTop + bottom * 0.50
                 drawLeft(brand("LUMIX"), x: border, y: midY - fontSize * 0.62,
-                         font: text.uiFont(size: fontSize * 1.12, weight: .heavy), color: .white, kern: fontSize * 0.10)
+                         font: brandFont("LUMIX", size: fontSize * 1.12), color: .white, kern: fontSize * 0.10)
                 drawLeft(subOverride.isEmpty ? "V-LOG · CINEMA" : subOverride, x: border, y: midY + fontSize * 0.55,
                          font: text.uiFont(size: fontSize * 0.78, weight: .medium), color: cyan, kern: fontSize * 0.12)
                 drawParamsRight(parts: [aspectText] + paramParts, rightEdge: size.width - border,
@@ -1433,7 +1473,7 @@ enum FrameRenderer {
             case .kodakMarkTL, .kodakMarkBL:
                 // 无边框，标志直接印于画面内（左上/左下），下方小字参数
                 let yellow = UIColor(red: 1.0, green: 0.78, blue: 0.05, alpha: 1)
-                let titleFont = text.uiFont(size: fontSize * 1.25, weight: .heavy)
+                let titleFont = brandFont("Kodak", size: fontSize * 1.25)
                 let monoFont = text.uiFont(size: fontSize * 0.82, weight: .medium)
                 let inset = w * 0.035
                 let titleY = style == .kodakMarkTL ? inset : size.height - inset - fontSize * 2.6
@@ -1448,7 +1488,7 @@ enum FrameRenderer {
                 }
                 ctx.cgContext.setShadow(offset: .zero, blur: 0, color: nil)
             case .classic:
-                let font = text.uiFont(size: fontSize, weight: .medium)
+                let font = brandFont("zcam", size: fontSize)
                 let y = stripTop + bottom * 0.30
                 drawLeft(brand("zcam") + (aspectText.isEmpty ? "" : " · \(aspectText)"),
                          x: border, y: y, font: font, color: ink)
@@ -1469,14 +1509,14 @@ enum FrameRenderer {
                     x += spacing
                     index += 1
                 }
-                let font = text.uiFont(size: fontSize, weight: .medium)
+                let font = brandFont("zcam", size: fontSize)
                 let y = stripTop + bottom * 0.44
                 drawLeft(brand("zcam") + (aspectText.isEmpty ? "" : " · \(aspectText)"),
                          x: border, y: y, font: font, color: red)
                 drawParamsRight(parts: paramParts, rightEdge: size.width - border, y: y,
                                 baseSize: fontSize, color: ink, maxWidth: size.width * 0.66)
             case .params:
-                let font = text.uiFont(size: fontSize * 0.92, weight: .medium)
+                let font = brandFont("zcam", size: fontSize * 0.92)
                 let orange = UIColor(red: 1.0, green: 0.55, blue: 0.10, alpha: 1)
                 let y = stripTop + bottom * 0.28
                 drawLeft(brand("X CAMERA") + (aspectText.isEmpty ? "" : "  \(aspectText)"),
@@ -1485,7 +1525,7 @@ enum FrameRenderer {
                                 baseSize: fontSize * 0.92, color: .white,
                                 maxWidth: size.width * 0.64)
             case .luna:
-                let titleFont = text.uiFont(size: fontSize * 1.35, weight: .semibold)
+                let titleFont = brandFont("zcam", size: fontSize * 1.35)
                 drawCentered(brand("X CAMERA"), y: stripTop + bottom * 0.16,
                              font: titleFont, color: .white, kern: fontSize * 0.35)
                 let subFont = text.uiFont(size: fontSize * 0.8, weight: .regular)

@@ -331,11 +331,11 @@ struct LeatherView: View {
                         if mode == .leica {
                             Circle().fill(Color(hk: 0xE30613))
                                 .frame(width: 13, height: 13)
-                                .padding(.top, 52).padding(.trailing, 64)
+                                .padding(.top, 20).padding(.trailing, 80)
                                 .shadow(color: .black.opacity(0.35), radius: 1.5, y: 1)
                         }
                     }
-                    .frame(height: UIScreen.main.bounds.width > UIScreen.main.bounds.height ? 92 : 126)
+                    .frame(height: UIScreen.main.bounds.width > UIScreen.main.bounds.height ? 92 : 76)
                     Spacer()
                 }
             }
@@ -1539,6 +1539,10 @@ struct ContentView: View {
             else { camera.suspendSession(); level.stop() }
         }
         .onChange(of: phase) { _ in syncCameraSession() }
+        .onChange(of: livePhotoOn) { on in
+            camera.livePhotoEnabled = on
+            if !on, shootMode == .live { setMode(.normal) }
+        }
         .onChange(of: showSettings) { _ in syncCameraSession() }
         .onChange(of: showDarkroom) { _ in syncCameraSession() }
         .onChange(of: showGallery) { _ in syncCameraSession() }
@@ -1931,7 +1935,6 @@ struct ContentView: View {
             } else {
                 VStack(spacing: 0) {
                     topCapsuleBar
-                    brandEngraving
                     viewfinderArea
                     if manualFocusOn { manualFocusBar }
                     modeCapsuleRow
@@ -1939,6 +1942,8 @@ struct ContentView: View {
                     paramBar
                     shutterDeck
                 }
+                // 竖屏顶栏进刘海/灵动岛两侧空白，不再在安全区下另占一行
+                .ignoresSafeArea(.container, edges: .top)
             }
             if showPro {
                 // 点击面板外任意地方收起专业面板，不用点 ❌
@@ -1962,6 +1967,7 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.22), value: showSkinPicker)
         .animation(.easeInOut(duration: 0.22), value: showFilterPicker)
         .animation(.easeInOut(duration: 0.22), value: showFramePicker)
+        .statusBarHidden(true)
     }
 
     // MARK: - 安卓式取景 UI（顶部胶囊 / 品牌刻字 / 模式胶囊+焦段 / 强度颗粒 / 参数条 / 快门区）
@@ -2055,30 +2061,40 @@ struct ContentView: View {
     }
 
     private var topCapsuleBar: some View {
-        HStack(spacing: 6) {
-            topChip("", systemImage: "chevron.left", large: true) {
-                level.stop()
-                withAnimation(.easeInOut(duration: 0.35)) { phase = .picker }
-            }
-            // 固定到顶部的项目
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(topPinned, id: \.self) { id in
-                        let info = topItemLabel(id)
-                        topChip(info.0, systemImage: info.1, active: info.2) { topItemAction(id) }
-                    }
+        // 返回/滑杆移到最上边、与刘海（灵动岛）同高占两侧空白；
+        // 品牌 logo 居中贴在刘海底下，取景紧随其后，顶部不留大片空白。
+        // 固定项（若有）排在品牌字下一行。
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                topChip("", systemImage: "chevron.left", large: true) {
+                    level.stop()
+                    withAnimation(.easeInOut(duration: 0.35)) { phase = .picker }
                 }
+                Spacer(minLength: 0)
+                topChip("", systemImage: "slider.horizontal.3", active: showTopPanel, large: true) {
+                    showTopPanel.toggle()
+                }
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                    showPro = true
+                })
             }
-            Spacer(minLength: 0)
-            topChip("", systemImage: "slider.horizontal.3", active: showTopPanel, large: true) {
-                showTopPanel.toggle()
+            .padding(.horizontal, 24)
+            .padding(.top, 6)
+            brandEngraving
+                .padding(.top, 1)
+            if !topPinned.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(topPinned, id: \.self) { id in
+                            let info = topItemLabel(id)
+                            topChip(info.0, systemImage: info.1, active: info.2) { topItemAction(id) }
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                }
+                .padding(.top, 2)
             }
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
-                showPro = true
-            })
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 2).padding(.bottom, 0)
     }
 
     private var topPanelOverlay: some View {
@@ -2164,7 +2180,6 @@ struct ContentView: View {
                     .foregroundColor(palette.plateText)
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity)
             .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
@@ -2841,8 +2856,8 @@ struct ContentView: View {
             saveFrameTextLocal()
         } label: {
             Text(name.isEmpty ? "默认" : name)
-                .font(.system(size: name.count > 8 ? 12 : 14.5, weight: .heavy,
-                              design: name == "Leica" || name == "Canon" ? .serif : .default))
+                .font(Font(FrameTextSettings.logoUIFont(name, size: name.count > 8 ? 12.5 : 15)))
+                .tracking(FrameTextSettings.logoKern(name, size: 15))
                 .foregroundColor(selected ? Color.black.opacity(0.88) : logoColor(name))
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity, minHeight: 48)
@@ -4157,7 +4172,7 @@ struct FrameTextSettingsView: View {
                             persistFrameText()
                         } label: {
                             Text(opt.1)
-                                .font(.custom(FrameTextSettings(fontChoice: opt.0).uiFont(size: 15, weight: .regular).fontName, size: 15))
+                                .font(Font(FrameTextSettings(fontChoice: opt.0).uiFont(size: 19, weight: .regular)))
                                 .foregroundColor(selected ? Color.black.opacity(0.88) : palette.bodyText)
                                 .padding(.horizontal, 14)
                                 .frame(minHeight: 44).contentShape(Capsule())
