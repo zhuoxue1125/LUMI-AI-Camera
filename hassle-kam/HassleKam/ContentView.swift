@@ -303,18 +303,42 @@ struct EngravedLabel: View {
 struct LeatherView: View {
     let palette: HKPalette
     var mode: XCamMode = .kodak
+    /// 滚动页（设置/机身选择/专业面板）传 false：整页统一机身底色，
+    /// 不再有固定不动的顶盖分界线横切滚动内容。
+    var plate: Bool = true
+    /// 顶盖下沿品牌条：柯达红条、徕卡黑条+红点、哈苏橙、法新社蓝、
+    /// 富士红、理光绿、松下青 —— 每品牌各自机身风格，按钮位置不变。
+    private var stripe: Color {
+        switch mode {
+        case .kodak: return Color(hk: 0xE31837)
+        case .leica: return Color(hk: 0x101112)
+        case .hassel: return Color(hk: 0xFF6A00)
+        case .afp: return Color(hk: 0x3D8BDB)
+        case .fuji: return Color(hk: 0xE60012)
+        case .ricoh: return Color(hk: 0x3FAE6A)
+        case .pana: return Color(hk: 0x28C8D2)
+        }
+    }
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(hk: 0x1B1C1E), Color(hk: 0x0B0C0D)],
+            LinearGradient(colors: [palette.bodyTop, palette.bodyBottom],
                            startPoint: .top, endPoint: .bottom)
-            // v1.4.8 统一银顶+黑皮：全品牌同一银色顶盖（高度固定、不切品牌字），
-            // 品牌差异只剩顶盖下沿一条品牌色细线 + 快门/强调色
-            VStack(spacing: 0) {
-                LinearGradient(colors: [Color(hk: 0xECEEF0), Color(hk: 0xC4C7CB), Color(hk: 0x9A9EA3)],
-                               startPoint: .top, endPoint: .bottom)
+            if plate {
+                VStack(spacing: 0) {
+                    ZStack(alignment: .topTrailing) {
+                        LinearGradient(colors: [palette.plateTop, palette.plateMid, palette.plateBottom],
+                                       startPoint: .top, endPoint: .bottom)
+                        if mode == .leica {
+                            Circle().fill(Color(hk: 0xE30613))
+                                .frame(width: 13, height: 13)
+                                .padding(.top, 52).padding(.trailing, 64)
+                                .shadow(color: .black.opacity(0.35), radius: 1.5, y: 1)
+                        }
+                    }
                     .frame(height: UIScreen.main.bounds.width > UIScreen.main.bounds.height ? 104 : 174)
-                Rectangle().fill(palette.accent).frame(height: 2.5)
-                Spacer()
+                    Rectangle().fill(stripe).frame(height: mode == .kodak ? 5 : 2.5)
+                    Spacer()
+                }
             }
             Canvas { ctx, size in
                 let step: CGFloat = 6.5
@@ -1223,7 +1247,7 @@ struct FocalTicksView: View {
     let accent: Color
     var body: some View {
         Canvas { ctx, size in
-            let centerX: CGFloat = 10 + (size.width - 20) * CGFloat(frac)
+            let centerX: CGFloat = size.width * CGFloat(frac)
             var x: CGFloat = 4
             var i = 0
             while x < size.width - 3 {
@@ -1697,7 +1721,7 @@ struct ContentView: View {
 
     private var pickerView: some View {
         ZStack {
-            LeatherView(palette: hkPalette(for: .leica)).ignoresSafeArea()
+            LeatherView(palette: hkPalette(for: .leica), mode: .leica, plate: false).ignoresSafeArea()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -2029,7 +2053,7 @@ struct ContentView: View {
                     Text("长按拖拽 · 图钉固定")
                         .font(.system(size: 9)).foregroundColor(palette.dimText)
                 }
-                .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
+                .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 2)
                 ForEach(topItems, id: \.self) { id in
                     let info = topItemLabel(id)
                     HStack(spacing: 8) {
@@ -2050,11 +2074,11 @@ struct ContentView: View {
                             Image(systemName: topPinned.contains(id) ? "pin.fill" : "pin")
                                 .font(.system(size: 13))
                                 .foregroundColor(topPinned.contains(id) ? palette.accent : palette.dimText)
-                                .frame(width: 40, height: 44)
+                                .frame(width: 36, height: 37)
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 12).frame(height: 44)
+                    .padding(.horizontal, 12).frame(height: 37)
                     .contentShape(Rectangle())
                     .background(draggingTopItem == id ? Color.white.opacity(0.10) : Color.clear)
                     .onTapGesture { topItemAction(id) }
@@ -2095,13 +2119,13 @@ struct ContentView: View {
                           : .system(size: xcamMode == .afp || xcamMode == .hassel ? 21 : 26,
                                     weight: .heavy))
                     .tracking(xcamMode == .leica ? 6 : 3)
-                    .foregroundColor(Color(hk: 0x1B1B1E))
-                    .shadow(color: Color.white.opacity(0.55), radius: 0, x: 0, y: 0.7)
+                    .foregroundColor(palette.plateText)
+                    .shadow(color: Color.black.opacity(0.25), radius: 0, x: 0, y: 0.7)
                     .lineLimit(1)
                 Text(xcamMode.brandSubtitle)
                     .font(.system(size: 8.5, weight: .semibold))
                     .tracking(2.6)
-                    .foregroundColor(Color(hk: 0x55585C))
+                    .foregroundColor(palette.plateText.opacity(0.62))
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
@@ -2184,16 +2208,16 @@ struct ContentView: View {
         let stops = [0.5, 1.0, 3.0, 5.0, 25.0]
         for i in 0..<(stops.count - 1) where zoom <= stops[i + 1] {
             let t = (log(zoom) - log(stops[i])) / (log(stops[i + 1]) - log(stops[i]))
-            return (Double(i) + t) / Double(stops.count - 1)
+            return (Double(i) + t + 0.5) / Double(stops.count)
         }
-        return 1
+        return 0.9
     }
 
     private var focalRuler: some View {
         ZStack {
             FocalTicksView(frac: focalFrac, accent: palette.accent)
                 .frame(height: 44)
-            HStack(spacing: 1) {
+            HStack(spacing: 0) {
                 ForEach(["0.5×", "1×", "3×", "5×", "25×"], id: \.self) { focal in
                     Button {
                         UISelectionFeedbackGenerator().selectionChanged()
@@ -2205,8 +2229,7 @@ struct ContentView: View {
                             .lineLimit(1).fixedSize()
                             .foregroundColor(selectedFocal == focal ? palette.accent
                                                                     : palette.bodyText.opacity(0.88))
-                            .padding(.horizontal, focal.count > 2 ? 5 : 1)
-                            .frame(minWidth: 36, minHeight: 44).contentShape(Rectangle())
+                            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                             .overlay(Capsule().stroke(selectedFocal == focal ? palette.accent
                                                                              : Color.clear,
                                                       lineWidth: 1.6))
@@ -2214,8 +2237,8 @@ struct ContentView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 4)
         }
+        .frame(maxWidth: .infinity)
         .frame(height: 48)
         .background(RoundedRectangle(cornerRadius: 12)
             .fill(LinearGradient(colors: [Color.black.opacity(0.66), palette.bodyTop.opacity(0.92)],
@@ -3937,7 +3960,7 @@ struct ContentView: View {
         .frame(maxHeight: isLandscapeUI ? 348 : 560)
         .background(
             ZStack {
-                LeatherView(palette: palette)
+                LeatherView(palette: palette, mode: xcamMode, plate: false)
                 Color.black.opacity(0.35)
             }
         )
@@ -4288,7 +4311,7 @@ struct SettingsSheet: View {
 
     var body: some View {
         ZStack {
-            LeatherView(palette: palette).ignoresSafeArea()
+            LeatherView(palette: palette, mode: mode, plate: false).ignoresSafeArea()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -4304,9 +4327,9 @@ struct SettingsSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(.top, 20)
+                    .padding(.top, 6)
 
-                    sectionTitle("应用图标 APP ICON")
+                    sectionTitle("应用图标 APP ICON", top: 8)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 14) {
                             ForEach(iconOptions) { opt in
@@ -4445,10 +4468,10 @@ struct SettingsSheet: View {
                         HStack {
                             EngravedLabel(text: "ZCAM", size: 12, color: palette.bodyText, tracking: 3)
                             Spacer()
-                            Text("1.4.6").font(.system(size: 13, weight: .bold, design: .monospaced))
+                            Text("1.4.9").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("zcam v1.4.8：银顶黑皮统一布局（按钮全品牌固定位）、暗房药水盘点按导入与拍照/相册/文件三选、品牌招牌边框与齿孔重叠修复、冲洗波纹显影动画。品牌相机图标（哈苏/柯达/法新社/徕卡/富士/理光/松下）、边框移入设置、左下改为冲洗暗房、滤镜分类与柯达精简、暗房红灯 UI 与显影动画、胶片增至 37 款/相纸 9 款（功能参照 SpektraLens/Kromar，GPL-3.0，参数独立近似）、成品灰蒙蒙修复、观片台可删除。柯达 / 徕卡 / 哈苏 / 法新社 / 富士 / 理光 / 松下七机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("zcam v1.4.9：每品牌独立机身皮肤（按钮位置全品牌固定）、旋转时景物不动控件跟手、菜单页背景随滚动、暗房导入居中弹窗与保存按钮、焦段刻度对准。品牌相机图标（哈苏/柯达/法新社/徕卡/富士/理光/松下）、边框移入设置、左下改为冲洗暗房、滤镜分类与柯达精简、暗房红灯 UI 与显影动画、胶片增至 37 款/相纸 9 款（功能参照 SpektraLens/Kromar，GPL-3.0，参数独立近似）、成品灰蒙蒙修复、观片台可删除。柯达 / 徕卡 / 哈苏 / 法新社 / 富士 / 理光 / 松下七机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
@@ -4464,12 +4487,12 @@ struct SettingsSheet: View {
     }
 
 
-    private func sectionTitle(_ s: String) -> some View {
+    private func sectionTitle(_ s: String, top: CGFloat = 18) -> some View {
         HStack(spacing: 10) {
             EngravedLabel(text: s, size: 9, color: palette.accent, tracking: 2.2)
             Rectangle().fill(palette.hairline).frame(height: 1)
         }
-        .padding(.top, 18).padding(.bottom, 4)
+        .padding(.top, top).padding(.bottom, 4)
     }
 
 

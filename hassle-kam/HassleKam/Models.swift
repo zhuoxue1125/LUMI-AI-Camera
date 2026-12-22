@@ -1984,6 +1984,33 @@ struct DarkroomView: View {
                 }
             }
         }
+        .overlay {
+            if showImportMenu {
+                ZStack {
+                    Color.black.opacity(0.55).ignoresSafeArea()
+                        .onTapGesture { showImportMenu = false }
+                    VStack(spacing: 0) {
+                        Text("导入底片").font(.system(size: 14, weight: .bold, design: .serif))
+                            .foregroundColor(paperWhite).padding(.vertical, 13)
+                        importOption("拍照", "camera.fill") { showImportMenu = false; showCameraPicker = true }
+                        importOption("从相册导入", "photo.on.rectangle") { showImportMenu = false; showPhotoPicker = true }
+                        importOption("从文件导入", "folder.fill") { showImportMenu = false; showFileImporter = true }
+                        Button { showImportMenu = false } label: {
+                            Text("取消").font(.system(size: 13.5)).foregroundColor(dimText)
+                                .frame(maxWidth: .infinity).padding(.vertical, 13)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .frame(width: 268)
+                    .background(RoundedRectangle(cornerRadius: 18)
+                        .fill(Color(red: 0.09, green: 0.07, blue: 0.07)))
+                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(amber.opacity(0.35), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.6), radius: 24, y: 10)
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: showImportMenu)
         .onAppear { safelightPulse = true }
         .onChange(of: pickerItem) { item in load(item, second: false) }
         .photosPicker(isPresented: $pickerSecond, selection: $pickerItem, matching: .images)
@@ -2005,13 +2032,23 @@ struct DarkroomView: View {
                 } else { status = "文件读不出来，换一张试试" }
             }
         }
-        .confirmationDialog("导入底片", isPresented: $showImportMenu, titleVisibility: .visible) {
-            Button("拍照") { showCameraPicker = true }
-            Button("从相册导入") { showPhotoPicker = true }
-            Button("从文件导入") { showFileImporter = true }
-            Button("取消", role: .cancel) {}
-        }
+
         .sheet(isPresented: $showTable) { lightTableView }
+    }
+
+    private func importOption(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon).font(.system(size: 15)).foregroundColor(amber)
+                    .frame(width: 24)
+                Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundColor(paperWhite)
+                Spacer()
+            }
+            .padding(.horizontal, 18).padding(.vertical, 13)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.7) }
     }
 
     private var header: some View {
@@ -2159,7 +2196,7 @@ struct DarkroomView: View {
                 washRipple = false
                 developing = true
                 developProgress = 0.15
-                status = "药水晃动，影像显影中…"
+                status = "药水晃动，正在保存…"
                 DispatchQueue.main.async { washRipple = true }
                 withAnimation(.easeOut(duration: 1.5)) { developProgress = 1 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.55) {
@@ -2170,7 +2207,7 @@ struct DarkroomView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "square.and.arrow.down")
-                    Text(developing ? "冲洗中…" : "冲洗")
+                    Text(developing ? "保存中…" : "保存")
                 }
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(preview == nil ? dimText : paperWhite)
