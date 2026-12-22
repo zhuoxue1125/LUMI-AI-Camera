@@ -754,6 +754,7 @@ final class LevelManager: ObservableObject {
 struct PreviewFrameView: View {
     @ObservedObject var store: PreviewFrameStore
     let authorized: Bool
+    var permissionDenied: Bool = false
     let statusText: String
     let width: CGFloat
     let height: CGFloat
@@ -781,6 +782,17 @@ struct PreviewFrameView: View {
                         .font(.system(size: 26)).foregroundColor(Color.white.opacity(0.35))
                     Text(authorized ? "取景启动中…" : "需要相机权限")
                         .font(.system(size: 12)).foregroundColor(Color.white.opacity(0.55))
+                    if permissionDenied {
+                        Button("去系统设置开启") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .background(Capsule().fill(Color.white.opacity(0.18)))
+                    }
                     if !statusText.isEmpty {
                         Text(statusText)
                             .font(.system(size: 11)).foregroundColor(Color.white.opacity(0.4))
@@ -3511,7 +3523,7 @@ struct ContentView: View {
     private func previewWithOverlays(width w: CGFloat, height h: CGFloat) -> some View {
         ZStack {
             Color(hk: 0x0A0B0C)
-            PreviewFrameView(store: camera.previewStore, authorized: camera.authorized,
+            PreviewFrameView(store: camera.previewStore, authorized: camera.authorized, permissionDenied: camera.permissionDenied,
                              statusText: camera.statusText, width: w, height: h)
 
             gridOverlay(width: w, height: h)
@@ -3704,7 +3716,7 @@ struct ContentView: View {
                 p.move(to: CGPoint(x: 0, y: size.height * f))
                 p.addLine(to: CGPoint(x: size.width, y: size.height * f))
             }
-            ctx.stroke(p, with: .color(Color.white.opacity(0.34)), lineWidth: 0.7)
+            ctx.stroke(p, with: .color(Color.white.opacity(0.20)), lineWidth: 0.5)
         }
         .frame(width: w, height: h)
         .allowsHitTesting(false)
@@ -4657,6 +4669,45 @@ struct SettingsSheet: View {
 
 // MARK: - Gallery (recent photos + apply current look)
 
+/// 相册大图：两指缩放 + 拖动 + 双击放大/还原
+struct ZoomablePhotoView: View {
+    let image: UIImage
+    @State private var scale: CGFloat = 1
+    @State private var lastScale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+    var body: some View {
+        GeometryReader { geo in
+            Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .scaleEffect(scale)
+                .offset(offset)
+                .gesture(MagnificationGesture()
+                    .onChanged { v in scale = min(max(lastScale * v, 1), 6) }
+                    .onEnded { _ in
+                        lastScale = scale
+                        if scale <= 1.01 { withAnimation(.easeOut(duration: 0.2)) { offset = .zero }; lastOffset = .zero }
+                    })
+                .simultaneousGesture(DragGesture()
+                    .onChanged { v in
+                        guard scale > 1 else { return }
+                        offset = CGSize(width: lastOffset.width + v.translation.width,
+                                        height: lastOffset.height + v.translation.height)
+                    }
+                    .onEnded { _ in lastOffset = offset })
+                .onTapGesture(count: 2) {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
+                        if scale > 1.01 { scale = 1; offset = .zero }
+                        else { scale = 2.5 }
+                    }
+                    lastScale = scale; lastOffset = offset
+                }
+        }
+        .clipped()
+        .contentShape(Rectangle())
+    }
+}
+
 struct GallerySheet: View {
     @ObservedObject var camera: CameraManager
     let palette: HKPalette
@@ -4820,8 +4871,8 @@ struct GallerySheet: View {
 
             Spacer()
             if let img = largeImage {
-                Image(uiImage: img).resizable().aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity)
+                ZoomablePhotoView(image: img)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.horizontal, 10)
             } else {
                 ProgressView().tint(palette.accent).scaleEffect(1.4)

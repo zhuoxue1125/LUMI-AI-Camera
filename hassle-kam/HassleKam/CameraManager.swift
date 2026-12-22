@@ -36,6 +36,7 @@ final class CameraManager: NSObject, ObservableObject {
     /// 最近一帧（普通属性，供拍照就绪判断/缩略图/边框预览读取，不触发 UI 刷新）
     var previewImage: UIImage?
     @Published var authorized = false
+    @Published var permissionDenied = false
     @Published var statusText = "" {
         didSet {
             // 提示数秒后自动消失（进度类文案靠持续更新刷新计时）
@@ -173,6 +174,7 @@ final class CameraManager: NSObject, ObservableObject {
     }
     func resumeSession() {
         updateLocationTracking()
+        if !configured { start(); return }
         sessionQueue.async { [weak self] in
             guard let self, self.configured, !self.session.isRunning else { return }
             self.session.startRunning()
@@ -268,7 +270,9 @@ final class CameraManager: NSObject, ObservableObject {
                                 peaking: showPeaking, zebra: showZebra, isFront: isFront,
                                 isPortrait: !deviceOrientation.isLandscape,
                                 orientationRaw: deviceOrientation.rawValue,
-                                lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+                                lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
+                                    || ProcessInfo.processInfo.thermalState == .serious
+                                    || ProcessInfo.processInfo.thermalState == .critical)
         previewConfigLock.lock(); previewConfig = cfg; previewConfigLock.unlock()
     }
     nonisolated func currentPreviewConfig() -> HKPreviewConfig {
@@ -278,6 +282,7 @@ final class CameraManager: NSObject, ObservableObject {
 
     // 预览节流 + Night ART 累积（videoQueue 访问）
     nonisolated(unsafe) private var lastFrameTime: CFTimeInterval = 0
+    nonisolated(unsafe) private var previewInFlight = false
     nonisolated(unsafe) private var nightActive = false
     nonisolated(unsafe) private var nightImage: CIImage?
     nonisolated(unsafe) private var nightStart: CFTimeInterval = 0
@@ -287,11 +292,49 @@ final class CameraManager: NSObject, ObservableObject {
 
     // MARK: - 启动 / 配置
 
+    private var observersRegistered = false
+    private func registerObservers() {
+        guard !observersRegistered else { return }
+        observersRegistered = true
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: AVCaptureSession.wasInterruptedNotification,
+                       object: session, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.statusText = "相机被中断（来电/其他应用占用），恢复后自动继续" }
+        }
+        nc.addObserver(forName: AVCaptureSession.interruptionEndedNotification,
+                       object: session, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.statusText = "相机已恢复"
+                self?.resumeSession()
+            }
+        }
+        nc.addObserver(forName: AVCaptureSession.runtimeErrorNotification,
+                       object: session, queue: .main) { [weak self] note in
+            let err = (note.userInfo?[AVCaptureSessionErrorKey] as? AVError)?.localizedDescription ?? ""
+            Task { @MainActor in
+                self?.statusText = "相机出错，正在恢复 \(err)"
+                self?.sessionQueue.async { [weak self] in
+                    guard let self, self.configured, !self.session.isRunning else { return }
+                    self.session.startRunning()
+                }
+            }
+        }
+        nc.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification,
+                       object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.syncPreviewConfig() }
+        }
+        nc.addObserver(forName: .NSProcessInfoPowerStateDidChange,
+                       object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.syncPreviewConfig() }
+        }
+    }
     func start() {
+        registerObservers()
         updateLocationTracking()
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             authorized = true
+            permissionDenied = false
             configure()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
@@ -301,6 +344,7 @@ final class CameraManager: NSObject, ObservableObject {
                 }
             }
         default:
+            permissionDenied = true
             statusText = "相机权限被拒绝，请在系统设置中开启"
         }
     }
@@ -365,6 +409,11 @@ final class CameraManager: NSObject, ObservableObject {
             self.videoOutput.setSampleBufferDelegate(self, queue: self.videoQueue)
             if self.session.canAddOutput(self.videoOutput) { self.session.addOutput(self.videoOutput) }
             if self.session.canAddOutput(self.movieOutput) { self.session.addOutput(self.movieOutput) }
+            // Live 图声音：已授权麦克风时加音频 input（未授权不弹框，
+            // 拍 Live 时再请求，见 ensureAudioInput）
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
+                self.addAudioInputIfNeeded()
+            }
             self.session.commitConfiguration()
             self.applyConnectionSettings(position: pos)
             self.session.startRunning()
@@ -391,7 +440,9 @@ final class CameraManager: NSObject, ObservableObject {
             input = made
             inputCache[key] = made
         } else { return }
-        for old in session.inputs { session.removeInput(old) }
+        for old in session.inputs where (old as? AVCaptureDeviceInput)?.device.hasMediaType(.video) == true {
+            session.removeInput(old)
+        }
         if session.canAddInput(input) { session.addInput(input) }
         device = dev
         // 切镜头先作废旧协调器与旧角：否则切前摄瞬间 applyConnectionSettings
@@ -405,6 +456,17 @@ final class CameraManager: NSObject, ObservableObject {
         if pos == .back { currentType = dev.deviceType }
     }
 
+    /// sessionQueue 调用；已有音频 input 时不重复加
+    private func addAudioInputIfNeeded() {
+        let hasAudio = session.inputs.contains {
+            ($0 as? AVCaptureDeviceInput)?.device.hasMediaType(.audio) == true
+        }
+        guard !hasAudio,
+              let mic = AVCaptureDevice.default(for: .audio),
+              let input = try? AVCaptureDeviceInput(device: mic),
+              session.canAddInput(input) else { return }
+        session.addInput(input)
+    }
     /// 显示倍率 → 当前设备 videoZoomFactor 并立即生效（sessionQueue 调用，
     /// 须在 input 已挂载后；lock 失败静默）。虚拟设备：display × 主摄 switchOver。
     private func applyDisplayZoom(_ display: CGFloat) {
@@ -490,8 +552,10 @@ final class CameraManager: NSObject, ObservableObject {
                 if conn.automaticallyAdjustsVideoMirroring {
                     conn.automaticallyAdjustsVideoMirroring = false
                 }
-                if conn.isVideoMirrored != (pos == .front) {
-                    conn.isVideoMirrored = (pos == .front)
+                // 只镜像预览（照镜子）；成片/Live 视频不镜像，同系统相机
+                let mirror = output === videoOutput && pos == .front
+                if conn.isVideoMirrored != mirror {
+                    conn.isVideoMirrored = mirror
                 }
             }
         }
@@ -571,6 +635,7 @@ final class CameraManager: NSObject, ObservableObject {
         isFront.toggle()
         position = isFront ? .front : .back
         torchOn = false
+        if isFront { flashOn = false }
         syncPreviewConfig()
         if isFront {
             lensLabel = "前置"
@@ -626,6 +691,19 @@ final class CameraManager: NSObject, ObservableObject {
         let manual = manualExposure
         let orientation = deviceOrientation
         let front = isFront
+        let cropRatio = effectiveRatio
+        // 预览是居中裁切后的画面：点按坐标先反映射回完整传感器坐标，
+        // 宽画幅（XPAN）下否则对焦点系统性错位。传感器全幅竖 3:4/横 4:3。
+        let fullRatio: CGFloat = orientation.isLandscape ? 4.0 / 3.0 : 3.0 / 4.0
+        var mapped = normalized
+        if cropRatio < fullRatio {
+            let wf = cropRatio / fullRatio
+            mapped.x = 0.5 + (normalized.x - 0.5) * wf
+        } else if cropRatio > fullRatio {
+            let hf = fullRatio / cropRatio
+            mapped.y = 0.5 + (normalized.y - 0.5) * hf
+        }
+        let normalized = mapped
         // 在 sessionQueue 内取当前 device，避免切镜头瞬间拿到旧镜头
         sessionQueue.async { [weak self] in
             guard let self, let dev = self.device else { return }
@@ -744,6 +822,11 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func toggleFlash() {
+        if !flashOn, device?.hasFlash != true {
+            statusText = "当前镜头不支持闪光灯"
+            flashOn = false
+            return
+        }
         flashOn.toggle()
     }
 
@@ -770,9 +853,19 @@ final class CameraManager: NSObject, ObservableObject {
 
     // MARK: - 忙碌状态
 
+    private var busyGeneration = 0
     private func beginBusy() {
         busyCount += 1
+        busyGeneration += 1
+        let gen = busyGeneration
         refreshCapturing()
+        // 超时兜底：delegate 永不回调时释放 busy，不再永久卡「处理中」
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            guard let self, self.busyGeneration == gen, self.busyCount > 0 else { return }
+            self.busyCount = 0
+            self.refreshCapturing()
+            self.statusText = "拍摄超时，已恢复"
+        }
     }
 
     private func endBusy() {
@@ -788,6 +881,11 @@ final class CameraManager: NSObject, ObservableObject {
 
     func capture(timerSeconds: Int = 0) {
         guard authorized else { statusText = "相机未就绪"; return }
+        guard session.isRunning else {
+            statusText = "相机未运行，正在恢复…"
+            resumeSession()
+            return
+        }
         guard countdownTimer == nil else { return }
         if timerSeconds > 0 {
             countdown = timerSeconds
@@ -1188,6 +1286,20 @@ final class CameraManager: NSObject, ObservableObject {
 
     private func captureLive() {
         guard !movieOutput.isRecording else { statusText = "Live 图录制中…"; return }
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
+                Task { @MainActor in self?.captureLive() }
+            }
+            return
+        }
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
+            sessionQueue.async { [weak self] in
+                guard let self else { return }
+                self.session.beginConfiguration()
+                self.addAudioInputIfNeeded()
+                self.session.commitConfiguration()
+            }
+        }
         beginBusy()
         let assetID = UUID().uuidString
         liveAssetID = assetID
@@ -1314,7 +1426,7 @@ final class CameraManager: NSObject, ObservableObject {
                     // Live 视频同步套当前滤镜（与静态图一致）
                     self.filterLiveMovie(url: movieURL, assetID: assetID,
                                          preset: preset, lut: lut, intensity: intensity,
-                                         postAdjust: postAdjust) { [weak self] filteredURL in
+                                         postAdjust: postAdjust, ratio: ratio) { [weak self] filteredURL in
                         guard let self else { return }
                         let useURL = filteredURL ?? movieURL
                         self.saveLivePhoto(photoData: final, movieURL: useURL) { [weak self] in
@@ -1465,6 +1577,13 @@ final class CameraManager: NSObject, ObservableObject {
     private func saveAssets(_ assets: [[(PHAssetResourceType, Data)]],
                             thumbnail: UIImage?, message: String,
                             completion: @escaping @MainActor () -> Void) {
+        if let cap = try? URL(fileURLWithPath: NSHomeDirectory())
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage, cap < 20_000_000 {
+            statusText = "存储空间不足（剩余不足 20MB），照片未保存"
+            completion()
+            return
+        }
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
             guard status == .authorized || status == .limited else {
                 Task { @MainActor in
@@ -1480,14 +1599,14 @@ final class CameraManager: NSObject, ObservableObject {
                         req.addResource(with: type, data: data, options: nil)
                     }
                 }
-            } completionHandler: { ok, _ in
+            } completionHandler: { ok, error in
                 Task { @MainActor in
                     if ok, let thumbnail {
                         self?.lastThumbnail = thumbnail
                         self?.developImage = thumbnail
                         self?.developToken += 1
                     }
-                    self?.statusText = ok ? message : "保存失败"
+                    self?.statusText = ok ? message : "保存失败：\(error?.localizedDescription ?? "未知原因")"
                     completion()
                 }
             }
@@ -1497,6 +1616,7 @@ final class CameraManager: NSObject, ObservableObject {
     /// 给 Live 图的 3 秒视频套与静态图相同的滤镜，保留配对元数据；失败返回 nil 用原视频
     private func filterLiveMovie(url: URL, assetID: String, preset: FilmPreset,
                                  lut: CubeLUT?, intensity: Double, postAdjust: Bool,
+                                 ratio: CGFloat = 0,
                                  completion: @escaping @MainActor (URL?) -> Void) {
         let asset = AVURLAsset(url: url)
         guard let export = AVAssetExportSession(asset: asset,
@@ -1524,7 +1644,19 @@ final class CameraManager: NSObject, ObservableObject {
             let src = request.sourceImage.clampedToExtent()
             let filtered = ImagePipeline.applyPreview(src, preset: preset, lut: lut,
                                                       intensity: intensity, postAdjust: postAdjust)
-            request.finish(with: filtered.cropped(to: request.sourceImage.extent), context: nil)
+            // 与静态图同一画幅居中裁切，长按播放不再跳全画幅
+            let out = ratio > 0 ? ImagePipeline.crop(filtered, ratio: ratio)
+                                : filtered.cropped(to: request.sourceImage.extent)
+            request.finish(with: out, context: nil)
+        }
+        if ratio > 0, let track = asset.tracks(withMediaType: .video).first {
+            let nat = track.naturalSize.applying(track.preferredTransform)
+            let w = abs(nat.width), h = abs(nat.height)
+            if w > 0, h > 0 {
+                composition.renderSize = w / h > ratio
+                    ? CGSize(width: (h * ratio / 2).rounded() * 2, height: h)
+                    : CGSize(width: w, height: (w / ratio / 2).rounded() * 2)
+            }
         }
         export.videoComposition = composition
         export.exportAsynchronously {
@@ -1548,7 +1680,7 @@ final class CameraManager: NSObject, ObservableObject {
                 let req = PHAssetCreationRequest.forAsset()
                 req.addResource(with: .photo, data: photoData, options: nil)
                 req.addResource(with: .pairedVideo, fileURL: movieURL, options: nil)
-            } completionHandler: { ok, _ in
+            } completionHandler: { ok, error in
                 if ok {
                     Task { @MainActor in
                         self?.statusText = "Live Photo 已保存"
@@ -1563,7 +1695,7 @@ final class CameraManager: NSObject, ObservableObject {
                         videoReq.addResource(with: .video, fileURL: movieURL, options: nil)
                     } completionHandler: { ok2, _ in
                         Task { @MainActor in
-                            self?.statusText = ok2 ? "Live Photo 配对失败，已分别保存照片和视频" : "保存失败"
+                            self?.statusText = ok2 ? "Live Photo 配对失败，已分别保存照片和视频" : "保存失败：\(error?.localizedDescription ?? "未知原因")"
                             completion()
                         }
                     }
@@ -1585,9 +1717,9 @@ final class CameraManager: NSObject, ObservableObject {
             PHPhotoLibrary.shared().performChanges {
                 let req = PHAssetCreationRequest.forAsset()
                 req.addResource(with: .video, fileURL: url, options: nil)
-            } completionHandler: { ok, _ in
+            } completionHandler: { ok, error in
                 Task { @MainActor in
-                    self?.statusText = ok ? message : "保存失败"
+                    self?.statusText = ok ? message : "保存失败：\(error?.localizedDescription ?? "未知原因")"
                     completion()
                 }
             }
@@ -1812,10 +1944,10 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         // 先降采样再旋转/裁切/滤镜：前摄 .photo 帧可达 12MP，
         // 全尺寸进滤镜链是卡顿主因；预览长边 720 足够取景
         let rawLong = max(raw.extent.width, raw.extent.height)
-        let previewCap: CGFloat = cfg.lowPower ? 540 : 720
+        let previewCap: CGFloat = cfg.lowPower ? 720 : 1080
         if rawLong > previewCap {
-            let scale = previewCap / rawLong
-            raw = raw.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            // Lanczos 降采样比仿射缩放清晰（取景糊/条纹感来源之一）
+            raw = ImagePipeline.upscale(raw, scale: previewCap / rawLong)
         }
         raw = Self.orientPreviewFrame(raw, orientationRaw: cfg.orientationRaw,
                                       isFront: cfg.isFront, locked: rotationLockedSnapshot())
@@ -1842,8 +1974,12 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
                 focusText = String(format: "%.2fm", meters)
             }
         }
+        // 主线程未消费上一帧就丢弃本帧，不积压旧帧（延迟追赶）
+        guard !previewInFlight else { return }
+        previewInFlight = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            self.previewInFlight = false
             self.previewImage = preview
             self.previewStore.image = preview
             if let hist { self.histogram = hist }
