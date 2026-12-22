@@ -1883,8 +1883,32 @@ struct ContentView: View {
                 // 品牌刻字 / 焦段一行 / 模式胶囊一行 / 强度颗粒 / 参数条 / 快门区，
                 // 不再把胶囊与焦段挤在同一行（旧版竖排挤压、0.5× 换行、品牌截断）
                 HStack(spacing: 0) {
+                    // 左侧边栏：返回在上、拍摄选项在下、固定项竖排中间，
+                    // 取景占满剩余空间做大
+                    VStack(spacing: 8) {
+                        topChip("", systemImage: "chevron.left", large: true) {
+                            level.stop()
+                            withAnimation(.easeInOut(duration: 0.35)) { phase = .picker }
+                        }
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(spacing: 6) {
+                                ForEach(topPinned, id: \.self) { id in
+                                    let info = topItemLabel(id)
+                                    topChip(info.0, systemImage: info.1, active: info.2) { topItemAction(id) }
+                                }
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        topChip("", systemImage: "slider.horizontal.3", active: showTopPanel, large: true) {
+                            showTopPanel.toggle()
+                        }
+                        .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                            showPro = true
+                        })
+                    }
+                    .frame(width: 58)
+                    .padding(.vertical, 10).padding(.leading, 4)
                     VStack(spacing: 0) {
-                        topCapsuleBar
                         viewfinderArea
                         if manualFocusOn { manualFocusBar }
                     }
@@ -2061,7 +2085,7 @@ struct ContentView: View {
     }
 
     private var topPanelOverlay: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: isLandscapeUI ? .bottomLeading : .topTrailing) {
             Color.black.opacity(0.38).ignoresSafeArea()
                 .onTapGesture { showTopPanel = false }
             VStack(alignment: .leading, spacing: 0) {
@@ -2116,13 +2140,16 @@ struct ContentView: View {
                 }
                 .padding(.bottom, 6)
             }
-            .frame(width: UIScreen.main.bounds.width * 0.62)
+            .frame(width: isLandscapeUI ? 300 : UIScreen.main.bounds.width * 0.62)
             .background(RoundedRectangle(cornerRadius: 16)
                 .fill(Color(hk: 0x17181A).opacity(0.97)))
             .overlay(RoundedRectangle(cornerRadius: 16)
                 .stroke(Color.white.opacity(0.14), lineWidth: 1))
             .shadow(color: .black.opacity(0.6), radius: 24, y: 10)
-            .padding(.top, 58).padding(.trailing, 12)
+            .padding(.top, isLandscapeUI ? 0 : 58)
+            .padding(.trailing, isLandscapeUI ? 0 : 12)
+            .padding(.leading, isLandscapeUI ? 66 : 0)
+            .padding(.bottom, isLandscapeUI ? 10 : 0)
         }
     }
 
