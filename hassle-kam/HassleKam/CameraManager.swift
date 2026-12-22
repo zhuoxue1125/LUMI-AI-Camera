@@ -449,29 +449,41 @@ final class CameraManager: NSObject, ObservableObject {
         // 前后摄同角（旧 videoOrientation 的 .portrait 亦前后同值）。
         // 此前锁定竖屏时前摄写死 270°，关自动横屏后前摄画面倒置；
         // 开自动横屏走协调器角所以正常。兜底映射同样前后同角。
-        let angle: CGFloat
-        if rotationLocked {
-            angle = 90
-        } else if let coordinatorCaptureAngle {
-            angle = coordinatorCaptureAngle
-        } else {
-            angle = connectionRotationAngle
-        }
+        // 预览（videoOutput）与成片分开定角：
+        // - 预览角由 deviceOrientation 映射，与控件翻转同一事件同步；
+        //   此前预览也等协调器 KVO，与控件的加速度计判定差约 10°/数百毫秒，
+        //   旋转时取景先转控件后转。videoOutput 改角要物理旋转像素并
+        //   重配管线（官方文档），同值赋值也可能触发，故只在真变化时写。
+        // - 成片（photo/movie）用协调器地平线角，只写 EXIF/轨道矩阵，
+        //   不旋像素，便宜且与官方 AVCam 一致。
+        let previewAngle: CGFloat = rotationLocked ? 90 : connectionRotationAngle
+        let captureAngle: CGFloat = rotationLocked ? 90
+            : (coordinatorCaptureAngle ?? connectionRotationAngle)
         for output in [videoOutput, movieOutput, photoOutput] as [AVCaptureOutput] {
             guard let conn = output.connection(with: .video) else { continue }
+            let angle = output === videoOutput ? previewAngle : captureAngle
             if #available(iOS 17.0, *) {
-                if conn.isVideoRotationAngleSupported(angle) { conn.videoRotationAngle = angle }
-            } else if conn.isVideoOrientationSupported {
-                switch angle {
-                case 0: conn.videoOrientation = .landscapeRight
-                case 180: conn.videoOrientation = .landscapeLeft
-                case 270: conn.videoOrientation = .portraitUpsideDown
-                default: conn.videoOrientation = .portrait
+                if conn.isVideoRotationAngleSupported(angle),
+                   conn.videoRotationAngle != angle {
+                    conn.videoRotationAngle = angle
                 }
+            } else if conn.isVideoOrientationSupported {
+                let target: AVCaptureVideoOrientation
+                switch angle {
+                case 0: target = .landscapeRight
+                case 180: target = .landscapeLeft
+                case 270: target = .portraitUpsideDown
+                default: target = .portrait
+                }
+                if conn.videoOrientation != target { conn.videoOrientation = target }
             }
             if conn.isVideoMirroringSupported {
-                conn.automaticallyAdjustsVideoMirroring = false
-                conn.isVideoMirrored = (pos == .front)
+                if conn.automaticallyAdjustsVideoMirroring {
+                    conn.automaticallyAdjustsVideoMirroring = false
+                }
+                if conn.isVideoMirrored != (pos == .front) {
+                    conn.isVideoMirrored = (pos == .front)
+                }
             }
         }
     }

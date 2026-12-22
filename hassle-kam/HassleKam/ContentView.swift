@@ -839,23 +839,37 @@ struct LevelOverlayView: View {
 final class MotionOrientationMonitor: ObservableObject {
     @Published var orientation: UIDeviceOrientation = .portrait
     private let motion = CMMotionManager()
+    private var pending: UIDeviceOrientation? = nil
+    private var pendingCount = 0
     func start() {
-        guard motion.isAccelerometerAvailable, !motion.isAccelerometerActive else { return }
-        motion.accelerometerUpdateInterval = 1.0 / 6.0
-        motion.startAccelerometerUpdates(to: .main) { [weak self] data, _ in
-            guard let self, let a = data?.acceleration else { return }
-            // 平放时保持上一方向；阈值+迟滞防抖
-            let x = a.x, y = a.y
-            guard abs(x) > 0.55 || abs(y) > 0.55 else { return }
-            // UIDeviceOrientation 定义：landscapeLeft=机顶朝左/Home 在右
-            // （手机逆时针左转），此时重力沿 -x；landscapeRight 反之 a.x>0。
+        guard motion.isDeviceMotionAvailable, !motion.isDeviceMotionActive else { return }
+        // 与水平仪同一重力源、30Hz：此前加速度计 6Hz + 0.18 迟滞，
+        // 要倾斜约 55° 才翻控件，而连接角约 45° 就翻取景，
+        // 录屏里取景先转、控件后转，明显不同步。
+        motion.deviceMotionUpdateInterval = 1.0 / 30.0
+        motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
+            guard let self, let g = data?.gravity else { return }
+            // 平放（重力主要沿 z）保持上一方向
+            guard (g.x * g.x + g.y * g.y).squareRoot() > 0.35 else { return }
+            // a：0 竖屏 / +90 机顶朝右(landscapeRight) / -90 机顶朝左
+            // (landscapeLeft) / ±180 倒置。45° 分界与系统/协调器一致。
+            let a = atan2(g.x, -g.y) * 180 / .pi
             let next: UIDeviceOrientation
-            if abs(x) > abs(y) + 0.18 {
-                next = x > 0 ? .landscapeRight : .landscapeLeft
-            } else if abs(y) > abs(x) + 0.18 {
-                next = y < 0 ? .portrait : .portraitUpsideDown
-            } else { return }
-            if next != self.orientation { self.orientation = next }
+            switch a {
+            case 45..<135: next = .landscapeRight
+            case -135 ..< -45: next = .landscapeLeft
+            case 135...180, -180 ..< -135: next = .portraitUpsideDown
+            default: next = .portrait
+            }
+            if next == self.orientation { self.pending = nil; self.pendingCount = 0; return }
+            // 连续 2 个样本（约 66ms）才翻，防 45° 临界抖动来回跳
+            if self.pending == next { self.pendingCount += 1 } else {
+                self.pending = next; self.pendingCount = 1
+            }
+            if self.pendingCount >= 2 {
+                self.orientation = next
+                self.pending = nil; self.pendingCount = 0
+            }
         }
     }
 }
@@ -1492,12 +1506,14 @@ struct ContentView: View {
         }
     }
     /// 界面未随握持旋转（方向锁定等）时，整套取景 UI 手动旋转的角度；
-    /// 界面已横屏时为 0，避免双重旋转。landscapeLeft（机顶朝左）顺时针 90°。
+    /// 界面已横屏时为 0，避免双重旋转。landscapeLeft 机顶朝左，
+    /// 内容顶边须朝左 = 逆时针 -90°（SwiftUI 正角为顺时针）；
+    /// 此前符号反了，横屏控件与取景横竖错位（录屏实证）。
     private var controlRotation: Double {
         guard autoLandscape, !interfaceIsLandscape else { return 0 }
         switch deviceOrientation {
-        case .landscapeLeft: return 90
-        case .landscapeRight: return -90
+        case .landscapeLeft: return -90
+        case .landscapeRight: return 90
         case .portraitUpsideDown: return 180
         default: return 0
         }
@@ -1985,7 +2001,8 @@ struct ContentView: View {
                        height: abs(controlRotation) == 90 ? geo.size.width : geo.size.height)
                 .rotationEffect(.degrees(controlRotation))
                 .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                .animation(.easeInOut(duration: 0.25), value: controlRotation)
+                // 不做旋转动画：frame 宽高瞬时互换而旋转角插值，
+                // 中途内容转出屏幕露黑边闪烁（录屏 5.5/15.5s 黑闪）。
         }
     }
 
@@ -4145,7 +4162,6 @@ struct ContentView: View {
                    height: abs(controlRotation) == 90 ? geo.size.width : geo.size.height)
             .rotationEffect(.degrees(controlRotation))
             .position(x: geo.size.width / 2, y: geo.size.height / 2)
-            .animation(.easeInOut(duration: 0.3), value: controlRotation)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(LinearGradient(colors: [palette.bodyTop, palette.bodyBottom],
