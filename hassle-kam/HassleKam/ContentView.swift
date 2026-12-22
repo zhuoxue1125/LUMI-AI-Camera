@@ -3608,7 +3608,7 @@ struct ContentView: View {
                 .padding(.horizontal, 7).padding(.vertical, 2)
                 .background(Capsule().fill(Color.black.opacity(0.45)))
         }
-        .offset(y: h / 2 - 70)
+        .offset(y: 14)  // 线条本体落在取景正中（下方角度字补偿）
         .allowsHitTesting(false)
     }
 
