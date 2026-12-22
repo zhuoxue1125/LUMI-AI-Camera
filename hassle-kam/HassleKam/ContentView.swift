@@ -3974,16 +3974,29 @@ struct FrameTextSettingsView: View {
             sectionTitle("边框文字 FRAME TEXT")
             Text("改边框底边文字的字体、内容与信息项，成片立即生效（各边框通用）。")
                 .font(.system(size: 11)).foregroundColor(palette.dimText)
-            EngravedSegmented(title: "字体",
-                              items: ["默认", "衬线", "等宽", "圆体", "手写"],
-                              selection: Binding(
-                                get: { ["default", "serif", "mono", "rounded", "handwriting"]
-                                    .firstIndex(of: frameText.fontChoice) ?? 0 },
-                                set: { v in
-                                    frameText.fontChoice = ["default", "serif", "mono", "rounded", "handwriting"][v]
-                                    persistFrameText()
-                                }),
-                              palette: palette)
+            Text("字体（全部行统一跟随，含地址行）")
+                .font(.system(size: 11, weight: .semibold)).foregroundColor(palette.bodyText)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(FrameTextSettings.fontOptions, id: \.0) { opt in
+                        let selected = frameText.fontChoice == opt.0
+                        Button {
+                            frameText.fontChoice = opt.0
+                            persistFrameText()
+                        } label: {
+                            Text(opt.1)
+                                .font(.custom(FrameTextSettings(fontChoice: opt.0).uiFont(size: 15, weight: .regular).fontName, size: 15))
+                                .foregroundColor(selected ? Color.black.opacity(0.88) : palette.bodyText)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 44).contentShape(Capsule())
+                                .background(Capsule().fill(selected ? palette.accent : Color.white.opacity(0.08)))
+                                .overlay(Capsule().stroke(selected ? palette.accent : Color.white.opacity(0.18), lineWidth: 0.8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
             frameTextField(title: "品牌行", placeholder: "留空用边框默认品牌字",
                            text: Binding(get: { frameText.brandText },
                                          set: { frameText.brandText = $0; persistFrameText() }))
@@ -6313,7 +6326,7 @@ extension PhotoEditorView {
             if border > 0 {
                 let label = p.frameLabel
                 let attrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.monospacedSystemFont(ofSize: max(18, w * 0.022), weight: .bold),
+                    .font: FrameTextSettings.load().uiFont(size: max(18, w * 0.022), weight: .bold),
                     .foregroundColor: bg == .white || p.frameLabel == "正片夹" ? UIColor.black : UIColor(white: 0.9, alpha: 1),
                 ]
                 (label as NSString).draw(at: CGPoint(x: border, y: canvas.height - border - bottomExtra + border * 0.18),
@@ -6324,7 +6337,7 @@ extension PhotoEditorView {
                 fmt.dateFormat = "'\''yy MM dd"
                 let text = fmt.string(from: Date())
                 let attrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.monospacedSystemFont(ofSize: max(20, w * 0.03), weight: .bold),
+                    .font: FrameTextSettings.load().uiFont(size: max(20, w * 0.03), weight: .bold),
                     .foregroundColor: UIColor(red: 1, green: 0.45, blue: 0.1, alpha: 0.95),
                 ]
                 let size = (text as NSString).size(withAttributes: attrs)
@@ -6334,7 +6347,7 @@ extension PhotoEditorView {
             }
             if !p.signature.isEmpty {
                 let attrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.italicSystemFont(ofSize: max(20, w * 0.028)),
+                    .font: FrameTextSettings.load().uiFont(size: max(20, w * 0.028), weight: .regular),
                     .foregroundColor: UIColor.white.withAlphaComponent(0.85),
                 ]
                 let size = (p.signature as NSString).size(withAttributes: attrs)

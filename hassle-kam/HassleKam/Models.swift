@@ -994,20 +994,46 @@ struct FrameTextSettings: Codable, Equatable {
             UserDefaults.standard.set(data, forKey: Self.storageKey)
         }
     }
-    /// 按所选字体生成 UIFont（手写用系统 Bradley Hand，缺失回退衬线）
+    /// 字体选项（key, 显示名）：系统自带中文字体全覆盖汉字，
+    /// 品牌行/副行/地址/参数全部行统一走 uiFont，不再出现第二行回退默认
+    static let fontOptions: [(String, String)] = [
+        ("default", "默认"), ("serif", "衬线"), ("songti", "宋体"),
+        ("kaiti", "楷体"), ("xingkai", "行楷"), ("hannotate", "手札"),
+        ("hanzipen", "翩翩"), ("wawati", "娃娃"), ("lingwai", "凌慧"),
+        ("baoli", "报隶"), ("yuanti", "圆体"), ("heiti", "黑体"),
+        ("fangsong", "仿宋"), ("mono", "等宽"), ("rounded", "圆角"),
+        ("handwriting", "手写"),
+    ]
+    /// 按所选字体生成 UIFont；候选 PostScript 名逐个试，缺失回退衬线
     func uiFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
+        func named(_ names: [String]) -> UIFont? {
+            for n in names { if let f = UIFont(name: n, size: size) { return f } }
+            return nil
+        }
         switch fontChoice {
         case "serif":
             let base = UIFont.systemFont(ofSize: size, weight: weight)
             return UIFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: size)
+        case "songti": return named(["Songti SC", "STSongti-SC-Regular", "STSong"]) ?? uiFontSerif(size: size, weight: weight)
+        case "kaiti": return named(["Kaiti SC", "STKaitiSC-Regular", "STKaiti"]) ?? uiFontSerif(size: size, weight: weight)
+        case "xingkai": return named(["Xingkai SC", "STXingkaiSC-Regular"]) ?? named(["Kaiti SC"]) ?? uiFontSerif(size: size, weight: weight)
+        case "hannotate": return named(["Hannotate SC", "HannotateSC-W5"]) ?? uiFontSerif(size: size, weight: weight)
+        case "hanzipen": return named(["HanziPen SC", "HanziPenSC-W3"]) ?? uiFontSerif(size: size, weight: weight)
+        case "wawati": return named(["Wawati SC", "DFWaWaSC-W5"]) ?? uiFontSerif(size: size, weight: weight)
+        case "lingwai": return named(["LingWai SC", "DFLingWaiSC-W5"]) ?? uiFontSerif(size: size, weight: weight)
+        case "baoli": return named(["Baoli SC", "DFBaoLiSC-W5"]) ?? uiFontSerif(size: size, weight: weight)
+        case "yuanti": return named(["Yuanti SC", "STYuanti-SC-Regular"]) ?? uiFontSerif(size: size, weight: weight)
+        case "heiti": return named(["Heiti SC", "STHeitiSC-Medium", "PingFangSC-Regular"]) ?? UIFont.systemFont(ofSize: size, weight: weight)
+        case "fangsong": return named(["STFangsong", "Fangsong SC"]) ?? uiFontSerif(size: size, weight: weight)
         case "mono":
             return UIFont.monospacedSystemFont(ofSize: size, weight: weight)
         case "rounded":
             let base = UIFont.systemFont(ofSize: size, weight: weight)
             return UIFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: size)
         case "handwriting":
-            return UIFont(name: "BradleyHandITCTT-Bold", size: size)
-                ?? UIFont(name: "SnellRoundhand-Bold", size: size)
+            // 中文手写优先（旧 Bradley 无汉字，地址行会回退默认——本次修复根因）
+            return named(["Hannotate SC", "HanziPen SC", "Xingkai SC",
+                          "BradleyHandITCTT-Bold", "SnellRoundhand-Bold"])
                 ?? uiFontSerif(size: size, weight: weight)
         default:
             return UIFont.systemFont(ofSize: size, weight: weight)
