@@ -312,7 +312,7 @@ struct LeatherView: View {
             VStack(spacing: 0) {
                 LinearGradient(colors: [Color(hk: 0xECEEF0), Color(hk: 0xC4C7CB), Color(hk: 0x9A9EA3)],
                                startPoint: .top, endPoint: .bottom)
-                    .frame(height: 158)
+                    .frame(height: UIScreen.main.bounds.width > UIScreen.main.bounds.height ? 104 : 174)
                 Rectangle().fill(palette.accent).frame(height: 2.5)
                 Spacer()
             }
