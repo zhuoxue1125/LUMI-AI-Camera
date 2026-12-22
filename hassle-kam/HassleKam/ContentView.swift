@@ -1126,8 +1126,8 @@ struct BodyIllustration: View {
                                        startPoint: .top, endPoint: .bottom)
                         HStack(spacing: 6) {
                             badge
-                            EngravedLabel(text: theme.englishName, size: theme == .hassel ? 9 : 11,
-                                          color: palette.plateText, tracking: 2.0)
+                            EngravedLabel(text: theme.englishName, size: theme == .hassel ? 8 : 10,
+                                          color: palette.plateText, tracking: 0.8)
                             Spacer()
                             // drawn dial on the plate
                             ZStack {
