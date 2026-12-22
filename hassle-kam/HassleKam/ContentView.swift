@@ -1193,7 +1193,7 @@ struct BodyIllustration: View {
         case .fuji:
             Text("FUJI").font(.system(size: 8.5, weight: .heavy))
                 .foregroundColor(.white)
-                .frame(width: 30, height: 30)
+                .frame(width: 44, height: 44)
                 .background(Circle().fill(Color(hk: 0xE60012)))
         case .ricoh:
             Text("GR").font(.system(size: 11, weight: .heavy, design: .monospaced))
@@ -1909,6 +1909,8 @@ struct ContentView: View {
             }
             .foregroundColor(active ? Color.black.opacity(0.85) : .white)
             .padding(.horizontal, large ? 14 : 10).padding(.vertical, large ? 10 : 6)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Capsule())
             .background(Capsule().fill(active
                 ? LinearGradient(colors: [palette.accent, palette.accent.opacity(0.82)],
                                  startPoint: .top, endPoint: .bottom)
@@ -2038,7 +2040,7 @@ struct ContentView: View {
                             Image(systemName: topPinned.contains(id) ? "pin.fill" : "pin")
                                 .font(.system(size: 13))
                                 .foregroundColor(topPinned.contains(id) ? palette.accent : palette.dimText)
-                                .frame(width: 32, height: 44)
+                                .frame(width: 40, height: 44)
                         }
                         .buttonStyle(.plain)
                     }
@@ -2149,7 +2151,8 @@ struct ContentView: View {
                     .font(.system(size: 12, weight: .bold))
                     .lineLimit(1).fixedSize()
                     .foregroundColor(active ? Color.black.opacity(0.85) : palette.bodyText.opacity(0.85))
-                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .frame(minHeight: 44).contentShape(Capsule())
                     .background(Capsule().fill(active
                         ? LinearGradient(colors: [palette.accent, palette.accent.opacity(0.82)],
                                          startPoint: .top, endPoint: .bottom)
@@ -2179,7 +2182,7 @@ struct ContentView: View {
     private var focalRuler: some View {
         ZStack {
             FocalTicksView(frac: focalFrac, accent: palette.accent)
-                .frame(height: 42)
+                .frame(height: 44)
             HStack(spacing: 1) {
                 ForEach(["0.5×", "1×", "3×", "5×", "25×"], id: \.self) { focal in
                     Button {
@@ -2193,7 +2196,7 @@ struct ContentView: View {
                             .foregroundColor(selectedFocal == focal ? palette.accent
                                                                     : palette.bodyText.opacity(0.88))
                             .padding(.horizontal, focal.count > 2 ? 5 : 1)
-                            .frame(minWidth: 31, minHeight: 31)
+                            .frame(minWidth: 36, minHeight: 44).contentShape(Rectangle())
                             .overlay(Capsule().stroke(selectedFocal == focal ? palette.accent
                                                                              : Color.clear,
                                                       lineWidth: 1.6))
@@ -2203,7 +2206,7 @@ struct ContentView: View {
             }
             .padding(.horizontal, 4)
         }
-        .frame(height: 42)
+        .frame(height: 48)
         .background(RoundedRectangle(cornerRadius: 12)
             .fill(LinearGradient(colors: [Color.black.opacity(0.66), palette.bodyTop.opacity(0.92)],
                                  startPoint: .top, endPoint: .bottom)))
@@ -2220,7 +2223,7 @@ struct ContentView: View {
             Image(systemName: "arrow.triangle.2.circlepath.camera.fill")
                 .font(.system(size: 14))
                 .foregroundColor(camera.isFront ? palette.accent : palette.bodyText.opacity(0.85))
-                .frame(width: 30, height: 30)
+                .frame(width: 44, height: 44)
                 .background(Circle().fill(LinearGradient(
                     colors: [Color.black.opacity(0.58), palette.bodyTop.opacity(0.9)],
                     startPoint: .top, endPoint: .bottom)))
@@ -2327,7 +2330,7 @@ struct ContentView: View {
             Text(label)
                 .font(.system(size: 11.5, weight: .bold))
                 .foregroundColor(active ? Color.black.opacity(0.85) : palette.bodyText.opacity(0.85))
-                .frame(maxWidth: .infinity).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44).padding(.vertical, 6).contentShape(Capsule())
                 .background(Capsule().fill(active
                     ? LinearGradient(colors: [palette.accent, palette.accent.opacity(0.82)],
                                      startPoint: .top, endPoint: .bottom)
@@ -2349,7 +2352,7 @@ struct ContentView: View {
                 Text(label).font(.system(size: 11.5, weight: .bold))
             }
             .foregroundColor(active ? Color.black.opacity(0.85) : palette.bodyText.opacity(0.9))
-            .frame(maxWidth: .infinity).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 44).padding(.vertical, 6).contentShape(Capsule())
             .background(Capsule().fill(active
                 ? LinearGradient(colors: [palette.accent, palette.accent.opacity(0.82)],
                                  startPoint: .top, endPoint: .bottom)

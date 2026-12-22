@@ -2277,7 +2277,7 @@ struct DarkroomView: View {
                         } label: {
                             Text(name).font(.system(size: 12, weight: selected ? .bold : .regular))
                                 .foregroundColor(selected ? .black.opacity(0.9) : paperWhite.opacity(0.88))
-                                .padding(.horizontal, 13).padding(.vertical, 9)
+                                .padding(.horizontal, 13).padding(.vertical, 9).frame(minHeight: 44).contentShape(Rectangle())
                                 .background(RoundedRectangle(cornerRadius: 9)
                                     .fill(selected ? amber : Color.white.opacity(0.06)))
                                 .overlay(RoundedRectangle(cornerRadius: 9)
@@ -2298,7 +2298,7 @@ struct DarkroomView: View {
                         Text(fmt).font(.system(size: 12, weight: selected ? .bold : .regular,
                                                design: .monospaced))
                             .foregroundColor(selected ? .black.opacity(0.9) : paperWhite.opacity(0.88))
-                            .frame(maxWidth: .infinity).padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, minHeight: 44).padding(.vertical, 9).contentShape(Rectangle())
                             .background(RoundedRectangle(cornerRadius: 9)
                                 .fill(selected ? amber : Color.white.opacity(0.06)))
                             .overlay(RoundedRectangle(cornerRadius: 9)
