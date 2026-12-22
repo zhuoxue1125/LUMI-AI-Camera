@@ -1963,11 +1963,6 @@ struct DarkroomView: View {
     @State private var pickerSecond = false
     @State private var filmId = "portra400"
     @State private var paperId = "kodak_paper"
-    @State private var cyan = 0.0
-    @State private var magenta = 0.0
-    @State private var yellow = 0.0
-    @State private var exposure = 0.0
-    @State private var contrast = 1.0
     @State private var edgeFormat = "135"
     @State private var preview: UIImage? = nil
     @State private var status = "把底片放进药水盘，开始冲洗"
@@ -2014,7 +2009,6 @@ struct DarkroomView: View {
                         edgePanel
                         filmShelf
                         paperShelf
-                        enlargerPanel
                         lightTableEntry
                         Text("81 波长（380–780nm）染料吸收 × 相纸感光逐波长积分 · 本机离线 · 原图不动另存成片。模型思路参考开源 spektrafilm（GPL-3.0）独立重写，非厂商实测光谱；RAW/ProRAW 走系统解码后冲洗。")
                             .font(.system(size: 10.5)).foregroundColor(dimText.opacity(0.8))
@@ -2397,38 +2391,6 @@ struct DarkroomView: View {
         }
     }
 
-    /// 放大机面板：滤色拨盘式滑杆
-    private var enlargerPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHead("放大机", "ENLARGER · 每次从底片重算")
-            VStack(spacing: 13) {
-                dialSlider("青 C", $cyan, -50...50, Color(red: 0.15, green: 0.75, blue: 0.85))
-                dialSlider("品红 M", $magenta, -50...50, Color(red: 0.92, green: 0.30, blue: 0.65))
-                dialSlider("黄 Y", $yellow, -50...50, Color(red: 0.98, green: 0.80, blue: 0.15))
-                dialSlider("曝光 EV", $exposure, -2...2, amber)
-                dialSlider("反差", $contrast, 0.7...1.4, paperWhite)
-            }
-            .padding(15)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.045)))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.10), lineWidth: 1))
-        }
-    }
-
-    private func dialSlider(_ label: String, _ value: Binding<Double>,
-                            _ range: ClosedRange<Double>, _ tint: Color) -> some View {
-        HStack(spacing: 12) {
-            Text(label).font(.system(size: 12, weight: .semibold))
-                .foregroundColor(paperWhite.opacity(0.92))
-                .frame(width: 58, alignment: .leading)
-            Slider(value: value, in: range) { editing in if !editing { render() } }
-                .tint(tint)
-            Text(String(format: "%.1f", value.wrappedValue))
-                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                .foregroundColor(amber)
-                .frame(width: 40, alignment: .trailing)
-        }
-    }
-
     private var edgePanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHead("边框", "FILM EDGE · 可换可关")
@@ -2660,8 +2622,9 @@ struct DarkroomView: View {
         developing = true
         developProgress = 0
         status = "影像在药水中显影…"
-        let f = film, p = paper, c = cyan, m = magenta, y = yellow
-        let e = exposure, ct = contrast, edge = edgeFormat, second = secondSource
+        let f = film, p = paper
+        let c = 0.0, m = 0.0, y = 0.0, e = 0.0, ct = 1.0
+        let edge = edgeFormat, second = secondSource
         DispatchQueue.global(qos: .userInitiated).async {
             let small = downscale(source, maxSide: 1400)
             var out = SpectralDarkroom.develop(small, film: f, paper: p, cyan: c, magenta: m,

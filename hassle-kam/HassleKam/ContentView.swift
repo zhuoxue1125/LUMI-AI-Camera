@@ -740,6 +740,86 @@ final class LevelManager: ObservableObject {
     func stop() { motion.stopDeviceMotionUpdates() }
 }
 
+/// 取景帧小视图：唯一观察 PreviewFrameStore 的视图，30fps 只重绘这一层。
+struct PreviewFrameView: View {
+    @ObservedObject var store: PreviewFrameStore
+    let authorized: Bool
+    let statusText: String
+    let width: CGFloat
+    let height: CGFloat
+    var body: some View {
+        ZStack {
+            if let img = store.image {
+                // 预览随整套 UI 一起转：连接角（RotationCoordinator）已把
+                // 帧摆正到当前内容方向，景物不动靠连接角，不靠 UI 抵消。
+                Image(uiImage: img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: width, height: height)
+                    .clipped()
+                if !statusText.isEmpty {
+                    Text(statusText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Capsule().fill(Color.black.opacity(0.55)))
+                        .offset(y: -height / 2 + 30)
+                }
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 26)).foregroundColor(Color.white.opacity(0.35))
+                    Text(authorized ? "取景启动中…" : "需要相机权限")
+                        .font(.system(size: 12)).foregroundColor(Color.white.opacity(0.55))
+                    if !statusText.isEmpty {
+                        Text(statusText)
+                            .font(.system(size: 11)).foregroundColor(Color.white.opacity(0.4))
+                            .multilineTextAlignment(.center).padding(.horizontal, 18)
+                    }
+                }
+            }
+        }
+        .frame(width: width, height: height)
+    }
+}
+
+/// 意境水平仪小视图：唯一观察 LevelManager 的视图。
+struct LevelOverlayView: View {
+    @ObservedObject var level: LevelManager
+    let isLandscape: Bool
+    var body: some View {
+        let rawRoll = level.rollDegrees
+        let roll = isLandscape ? (rawRoll > 0 ? rawRoll - 90 : rawRoll + 90) : rawRoll
+        let aligned = abs(roll) < 1.0
+        let lineColor = aligned ? Color(hk: 0x7ED957) : Color(hk: 0xFFD23F)
+        VStack(spacing: 6) {
+            ZStack {
+                HStack(spacing: 34) {
+                    Capsule().fill(lineColor).frame(width: 44, height: 2.4)
+                    Capsule().fill(lineColor).frame(width: 44, height: 2.4)
+                }
+                .rotationEffect(.degrees(-roll))
+                .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
+                VStack(spacing: 3) {
+                    Capsule().fill(Color.white.opacity(0.9)).frame(width: 2, height: 7)
+                    Circle().stroke(aligned ? lineColor : Color.white.opacity(0.9), lineWidth: 1.8)
+                        .frame(width: 9, height: 9)
+                    Capsule().fill(Color.white.opacity(0.9)).frame(width: 2, height: 7)
+                }
+                .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
+            }
+            .frame(width: 130, height: 34)
+            Text(String(format: "%.1f°", roll))
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundColor(aligned ? Color(hk: 0x7ED957) : .white)
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Capsule().fill(Color.black.opacity(0.45)))
+        }
+        .offset(y: 14)
+        .allowsHitTesting(false)
+    }
+}
+
 /// 设备方向监听（加速度计）：iPhone 屏幕旋转锁定时 UIDevice 方向通知
 /// 不再更新界面，相机 App 需靠重力方向手动旋转 UI（同原相机取景）。
 final class MotionOrientationMonitor: ObservableObject {
@@ -1286,7 +1366,9 @@ struct TopItemDropDelegate: DropDelegate {
 
 struct ContentView: View {
     @StateObject private var camera = CameraManager()
-    @StateObject private var level = LevelManager()
+    // 水平仪 30Hz 发布：只让水平仪小视图观察，父视图用 @State 存引用不订阅，
+    // 否则整个拍摄页每帧重绘（取景卡顿）。
+    @State private var level = LevelManager()
     @StateObject private var volumeMonitor = VolumeShutterMonitor()
     @StateObject private var motionOrientation = MotionOrientationMonitor()
     @StateObject private var voiceShutter = VoiceShutterMonitor()
@@ -1935,6 +2017,7 @@ struct ContentView: View {
             } else {
                 VStack(spacing: 0) {
                     topCapsuleBar
+                        .zIndex(2)
                     viewfinderArea
                     if manualFocusOn { manualFocusBar }
                     modeCapsuleRow
@@ -2065,23 +2148,28 @@ struct ContentView: View {
         // 品牌 logo 居中贴在刘海底下，取景紧随其后，顶部不留大片空白。
         // 固定项（若有）排在品牌字下一行。
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                topChip("", systemImage: "chevron.left", large: true) {
-                    level.stop()
-                    withAnimation(.easeInOut(duration: 0.35)) { phase = .picker }
+            // 品牌字与两键同一行（品牌底对齐贴刘海下），省出一行给取景；
+            // 两键再下移一点，底边压在取景画面上沿。
+            ZStack(alignment: .bottom) {
+                HStack(spacing: 6) {
+                    topChip("", systemImage: "chevron.left", large: true) {
+                        level.stop()
+                        withAnimation(.easeInOut(duration: 0.35)) { phase = .picker }
+                    }
+                    Spacer(minLength: 0)
+                    topChip("", systemImage: "slider.horizontal.3", active: showTopPanel, large: true) {
+                        showTopPanel.toggle()
+                    }
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                        showPro = true
+                    })
                 }
-                Spacer(minLength: 0)
-                topChip("", systemImage: "slider.horizontal.3", active: showTopPanel, large: true) {
-                    showTopPanel.toggle()
-                }
-                .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
-                    showPro = true
-                })
+                .padding(.horizontal, 24)
+                .offset(y: 10)
+                brandEngraving
             }
-            .padding(.horizontal, 24)
             .padding(.top, 6)
-            brandEngraving
-                .padding(.top, 1)
+            .zIndex(2)
             if !topPinned.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -2158,12 +2246,24 @@ struct ContentView: View {
                 .fill(Color(hk: 0x17181A).opacity(0.97)))
             .overlay(RoundedRectangle(cornerRadius: 16)
                 .stroke(Color.white.opacity(0.14), lineWidth: 1))
+            // 锚定箭头：竖屏指向右上角滑杆按钮，横屏指向左下按钮
+            .overlay(alignment: isLandscapeUI ? .bottomLeading : .topTrailing) {
+                TriangleShape()
+                    .fill(Color(hk: 0x17181A).opacity(0.97))
+                    .frame(width: 16, height: 9)
+                    .rotationEffect(.degrees(isLandscapeUI ? 0 : 180))
+                    .offset(x: isLandscapeUI ? 18 : -26,
+                            y: isLandscapeUI ? 8 : -8)
+            }
             .shadow(color: .black.opacity(0.6), radius: 24, y: 10)
-            .padding(.top, isLandscapeUI ? 0 : 58)
-            .padding(.trailing, isLandscapeUI ? 0 : 12)
-            .padding(.leading, isLandscapeUI ? 66 : 0)
-            .padding(.bottom, isLandscapeUI ? 10 : 0)
+            // 贴着按钮弹出：竖屏右上角按钮底边约 66pt，菜单紧随其下、右缘对齐按钮；
+            // 此前安全区叠加 padding 58，菜单悬在半空离按钮老远。
+            .padding(.top, isLandscapeUI ? 0 : 72)
+            .padding(.trailing, isLandscapeUI ? 0 : 16)
+            .padding(.leading, isLandscapeUI ? 58 : 0)
+            .padding(.bottom, isLandscapeUI ? 8 : 0)
         }
+        .ignoresSafeArea(.container, edges: .top)
     }
 
     private var brandEngraving: some View {
@@ -3231,7 +3331,7 @@ struct ContentView: View {
                             }
                         }
                         filterRow("＋ 导入 .cube / .bin", selected: false) { importingLUT = true }
-                        filterRow("胶片冲洗暗房 · 81波段光谱", note: "导入冲洗/放大机/片边/观片台", selected: false) {
+                        filterRow("胶片冲洗暗房 · 81波段光谱", note: "导入冲洗/片边/观片台", selected: false) {
                             showDarkroom = true
                         }
                         if !hiddenLUTs.isEmpty {
@@ -3360,28 +3460,8 @@ struct ContentView: View {
     private func previewWithOverlays(width w: CGFloat, height h: CGFloat) -> some View {
         ZStack {
             Color(hk: 0x0A0B0C)
-            if let img = camera.previewImage {
-                // 预览随整套 UI 一起转：连接角（RotationCoordinator）已把
-                // 帧摆正到当前内容方向（横屏横幅/竖屏竖幅），再反向抵消
-                // 反而让景物 sideways。景物不动靠连接角，不靠 UI 抵消。
-                Image(uiImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: w, height: h)
-                    .clipped()
-            } else {
-                VStack(spacing: 8) {
-                    Image(systemName: "camera.fill")
-                        .font(.system(size: 26)).foregroundColor(Color.white.opacity(0.35))
-                    Text(camera.authorized ? "取景启动中…" : "需要相机权限")
-                        .font(.system(size: 12)).foregroundColor(Color.white.opacity(0.55))
-                    if !camera.statusText.isEmpty {
-                        Text(camera.statusText)
-                            .font(.system(size: 11)).foregroundColor(Color.white.opacity(0.4))
-                            .multilineTextAlignment(.center).padding(.horizontal, 18)
-                    }
-                }
-            }
+            PreviewFrameView(store: camera.previewStore, authorized: camera.authorized,
+                             statusText: camera.statusText, width: w, height: h)
 
             gridOverlay(width: w, height: h)
 
@@ -3424,7 +3504,7 @@ struct ContentView: View {
             }
 
             if showLevel {
-                levelOverlay(width: w, height: h)
+                LevelOverlayView(level: level, isLandscape: isLandscapeUI)
             }
 
             if let fp = focusPoint {
@@ -3485,14 +3565,6 @@ struct ContentView: View {
             }
             if camera.isCapturing && camera.countdown == 0 {
                 ProgressView().tint(palette.accent).scaleEffect(1.3)
-            }
-            if !camera.statusText.isEmpty && camera.previewImage != nil {
-                Text(camera.statusText)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Capsule().fill(Color.black.opacity(0.55)))
-                    .offset(y: -h / 2 + 30)
             }
         }
         .frame(width: w, height: h)
@@ -3584,42 +3656,6 @@ struct ContentView: View {
             ctx.stroke(p, with: .color(Color.white.opacity(0.34)), lineWidth: 0.7)
         }
         .frame(width: w, height: h)
-        .allowsHitTesting(false)
-    }
-
-    /// 意境水平仪：几根线条示意——固定中心标记 + 随滚转的地平线，
-    /// 无背景盘、无外圈；水平时整线变绿。
-    private func levelOverlay(width w: CGFloat, height h: CGFloat) -> some View {
-        let rawRoll = level.rollDegrees
-        let roll = isLandscapeUI ? (rawRoll > 0 ? rawRoll - 90 : rawRoll + 90) : rawRoll
-        let aligned = abs(roll) < 1.0
-        let lineColor = aligned ? Color(hk: 0x7ED957) : Color(hk: 0xFFD23F)
-        return VStack(spacing: 6) {
-            ZStack {
-                // 地平线（随滚转，水平时与固定标记重合）
-                HStack(spacing: 34) {
-                    Capsule().fill(lineColor).frame(width: 44, height: 2.4)
-                    Capsule().fill(lineColor).frame(width: 44, height: 2.4)
-                }
-                .rotationEffect(.degrees(-roll))
-                .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
-                // 固定中心标记：小圆 + 上下短竖线
-                VStack(spacing: 3) {
-                    Capsule().fill(Color.white.opacity(0.9)).frame(width: 2, height: 7)
-                    Circle().stroke(aligned ? lineColor : Color.white.opacity(0.9), lineWidth: 1.8)
-                        .frame(width: 9, height: 9)
-                    Capsule().fill(Color.white.opacity(0.9)).frame(width: 2, height: 7)
-                }
-                .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
-            }
-            .frame(width: 130, height: 34)
-            Text(String(format: "%.1f°", roll))
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .foregroundColor(aligned ? Color(hk: 0x7ED957) : .white)
-                .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(Capsule().fill(Color.black.opacity(0.45)))
-        }
-        .offset(y: 14)  // 线条本体落在取景正中（下方角度字补偿）
         .allowsHitTesting(false)
     }
 
@@ -3739,7 +3775,7 @@ struct ContentView: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("81 波段光谱冲洗").font(.system(size: 13.5, weight: .semibold))
                                     .foregroundColor(palette.bodyText)
-                                Text("导入照片 · 胶片×相纸 · 放大机滤色 · 片边 · 观片台")
+                                Text("导入照片 · 胶片×相纸 · 片边 · 观片台")
                                     .font(.system(size: 11)).foregroundColor(palette.dimText)
                             }
                             Spacer()
@@ -4364,6 +4400,8 @@ struct SettingsSheet: View {
                         }
                         .padding(.vertical, 6).padding(.horizontal, 2)
                     }
+                    Text("点选即切换；切换后 iOS 会弹系统提示，点「好」即可（系统弹窗样式无法更改）。")
+                        .font(.system(size: 11)).foregroundColor(palette.dimText)
                     if let msg = iconMessage {
                         Text(msg).font(.system(size: 12)).foregroundColor(palette.accent)
                     }
@@ -4487,7 +4525,7 @@ struct SettingsSheet: View {
                             Text("1.4.9").font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("zcam v1.4.9：每品牌独立机身皮肤（按钮位置全品牌固定）、旋转时景物不动控件跟手、菜单页背景随滚动、暗房导入居中弹窗与保存按钮、焦段刻度对准。品牌相机图标（哈苏/柯达/法新社/徕卡/富士/理光/松下）、边框移入设置、左下改为冲洗暗房、滤镜分类与柯达精简、暗房红灯 UI 与显影动画、胶片增至 37 款/相纸 9 款（功能参照 SpektraLens/Kromar，GPL-3.0，参数独立近似）、成品灰蒙蒙修复、观片台可删除。柯达 / 徕卡 / 哈苏 / 法新社 / 富士 / 理光 / 松下七机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("zcam v1.5.1：取景流畅度优化、编辑器边框预览与裁切框、暗房去掉放大机。v1.4.9：每品牌独立机身皮肤（按钮位置全品牌固定）、旋转时景物不动控件跟手、菜单页背景随滚动、暗房导入居中弹窗与保存按钮、焦段刻度对准。品牌相机图标（哈苏/柯达/法新社/徕卡/富士/理光/松下）、边框移入设置、左下改为冲洗暗房、滤镜分类与柯达精简、暗房红灯 UI 与显影动画、胶片增至 37 款/相纸 9 款（功能参照 SpektraLens/Kromar，GPL-3.0，参数独立近似）、成品灰蒙蒙修复、观片台可删除。柯达 / 徕卡 / 哈苏 / 法新社 / 富士 / 理光 / 松下七机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
@@ -5611,7 +5649,13 @@ enum PhotoEditEngine {
 }
 
 /// 刻度尺控件（竖向/横向拖动，黄色指针）
+private struct EditorFGKey: EnvironmentKey { static let defaultValue: Color = .white }
+extension EnvironmentValues {
+    var editorFG: Color { get { self[EditorFGKey.self] } set { self[EditorFGKey.self] = newValue } }
+}
+
 struct RulerControl: View {
+    @Environment(\.editorFG) private var fg
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>
@@ -5621,7 +5665,7 @@ struct RulerControl: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Text(title).font(.system(size: 10.5, weight: .semibold)).foregroundColor(.white.opacity(0.85))
+            Text(title).font(.system(size: 10.5, weight: .semibold)).foregroundColor(fg.opacity(0.85))
                 .lineLimit(1).minimumScaleFactor(0.7)
             Text(format(value)).font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundColor(Color(hk: 0xFFC72C))
@@ -5645,7 +5689,7 @@ struct RulerControl: View {
                                 path.move(to: CGPoint(x: x, y: size.height / 2 - tickLen / 2))
                                 path.addLine(to: CGPoint(x: x, y: size.height / 2 + tickLen / 2))
                             }
-                            ctx.stroke(path, with: .color(.white.opacity(major ? 0.75 : 0.35)), lineWidth: 1.2)
+                            ctx.stroke(path, with: .color(fg.opacity(major ? 0.75 : 0.35)), lineWidth: 1.2)
                         }
                     }
                     Rectangle().fill(Color(hk: 0xFFC72C))
@@ -5683,13 +5727,19 @@ struct PhotoEditorView: View {
     @State private var rendering = false
     @State private var saving = false
     @State private var status = ""
-    @State private var renderToken = 0
+    @State private var renderBusy = false
+    @State private var pendingRender: EditParams? = nil
+    @State private var lastUndoPush = Date.distantPast
+    private let renderQueue = DispatchQueue(label: "zcam.editor.render", qos: .userInitiated)
     @State private var undoStack: [EditParams] = []
     @State private var redoStack: [EditParams] = []
     @State private var lastParams = EditParams()
     @State private var showHistogram = false
     @State private var comparing = false
     @State private var lightTheme = false
+    /// 月亮/太阳切换亮暗主题：整页（含下半截面板）统一跟随，不再半截变色
+    private var fg: Color { lightTheme ? Color(hk: 0x1A1A1C) : .white }
+    private var panelBg: Color { lightTheme ? Color(hk: 0xE9E4DA) : Color(hk: 0x141416) }
     @State private var exportURL: URL? = nil
     @State private var showExportShare = false
     @State private var blendImage: UIImage? = nil
@@ -5741,13 +5791,13 @@ struct PhotoEditorView: View {
                     Text("重置").font(.system(size: 13, weight: .semibold))
                         .foregroundColor(lightTheme ? .black : .white)
                         .padding(.horizontal, 16).padding(.vertical, 7)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(lightTheme ? 0.7 : 0.12)))
+                        .background(RoundedRectangle(cornerRadius: 10).fill(fg.opacity(lightTheme ? 0.7 : 0.12)))
                 }.buttonStyle(.plain)
                 Button { showHistogram.toggle() } label: {
-                    Image(systemName: "chart.bar.xaxis").foregroundColor(showHistogram ? Color(hk: 0xFFC72C) : .white.opacity(0.8))
+                    Image(systemName: "chart.bar.xaxis").foregroundColor(showHistogram ? Color(hk: 0xFFC72C) : fg.opacity(0.8))
                 }.buttonStyle(.plain)
                 Button { lightTheme.toggle() } label: {
-                    Image(systemName: lightTheme ? "moon.fill" : "sun.max.fill").foregroundColor(.white.opacity(0.8))
+                    Image(systemName: lightTheme ? "moon.fill" : "sun.max.fill").foregroundColor(fg.opacity(0.8))
                 }.buttonStyle(.plain)
                 Menu {
                     Button("导出 3D LUT (.cube 33)") { exportLUT(size: 33) }
@@ -5756,35 +5806,24 @@ struct PhotoEditorView: View {
                     Button("导出 16-bit TIFF") { exportLossless(tiff: true) }
                     Button("双重曝光：叠加一张") { loadRecentForBlend() }
                 } label: {
-                    Image(systemName: "square.and.arrow.up").foregroundColor(.white.opacity(0.85))
+                    Image(systemName: "square.and.arrow.up").foregroundColor(fg.opacity(0.85))
                 }
                 Spacer()
                 Button { save() } label: {
                     Text(saving ? "导出中" : "导出")
-                        .font(.system(size: 14, weight: .bold)).foregroundColor(.white)
+                        .font(.system(size: 14, weight: .bold)).foregroundColor(fg)
                         .lineLimit(1).fixedSize()
                         .padding(.horizontal, 16).padding(.vertical, 9)
                         .background(RoundedRectangle(cornerRadius: 14).fill(Color.black))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.25), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(fg.opacity(0.25), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .disabled(saving || sourceCI == nil)
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
-            if rendering || !status.isEmpty {
-                HStack(spacing: 8) {
-                    if rendering { ProgressView().tint(Color(hk: 0xFFC72C)).scaleEffect(0.8) }
-                    if !status.isEmpty {
-                        Text(status).font(.system(size: 12)).foregroundColor(Color(hk: 0xFFC72C))
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                }
-                .padding(.horizontal, 16).padding(.bottom, 6)
-            }
 
             ZStack {
-                Color.white.opacity(0.04)
+                fg.opacity(0.04)
                 if comparing, let sourceCI, let orig = PhotoEditEngine.uiImage(sourceCI) {
                     Image(uiImage: orig).resizable().aspectRatio(contentMode: .fit).padding(8)
                     VStack { HStack { Text("原图").font(.system(size: 11, weight: .bold))
@@ -5792,18 +5831,34 @@ struct PhotoEditorView: View {
                         .background(Capsule().fill(Color(hk: 0xFFC72C))); Spacer() }; Spacer() }
                         .padding(14)
                 } else if let preview {
-                    ZStack {
-                        Image(uiImage: preview).resizable().aspectRatio(contentMode: .fit)
-                        if let blendImage {
-                            Image(uiImage: blendImage).resizable().aspectRatio(contentMode: .fill)
-                                .opacity(params.blendOpacity)
-                                .blendMode(params.blendMode == "滤色" ? .screen
-                                           : params.blendMode == "正片叠底" ? .multiply
-                                           : params.blendMode == "叠加" ? .overlay : .normal)
-                                .clipped()
+                    GeometryReader { geo in
+                        let avail = CGSize(width: geo.size.width - 16, height: geo.size.height - 16)
+                        let imgAspect = preview.size.width / max(preview.size.height, 1)
+                        let fitW = min(avail.width, avail.height * imgAspect)
+                        let fitH = fitW / imgAspect
+                        let fitRect = CGRect(x: (geo.size.width - fitW) / 2,
+                                             y: (geo.size.height - fitH) / 2,
+                                             width: fitW, height: fitH)
+                        ZStack {
+                            Image(uiImage: preview).resizable().aspectRatio(contentMode: .fit)
+                                .frame(width: fitW, height: fitH)
+                                .position(x: fitRect.midX, y: fitRect.midY)
+                            if let blendImage {
+                                Image(uiImage: blendImage).resizable().aspectRatio(contentMode: .fill)
+                                    .frame(width: fitW, height: fitH)
+                                    .clipped()
+                                    .opacity(params.blendOpacity)
+                                    .blendMode(params.blendMode == "滤色" ? .screen
+                                               : params.blendMode == "正片叠底" ? .multiply
+                                               : params.blendMode == "叠加" ? .overlay : .normal)
+                                    .position(x: fitRect.midX, y: fitRect.midY)
+                            }
+                            if tab == "裁切" {
+                                cropFrameOverlay(fitRect: fitRect)
+                            }
                         }
                     }
-                    .padding(8)
+                    .transaction { $0.animation = nil }
                     .onLongPressGesture(minimumDuration: 0.25, pressing: { pressing in
                         comparing = pressing
                     }) {}
@@ -5814,29 +5869,50 @@ struct PhotoEditorView: View {
                 } else {
                     ProgressView().tint(palette.accent).scaleEffect(1.4)
                 }
+                // 状态/渲染指示悬浮显示，不占布局——调参数时照片不再跳动闪烁
+                VStack {
+                    HStack {
+                        if !status.isEmpty {
+                            Text(status).font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 10).padding(.vertical, 4)
+                                .background(Capsule().fill(Color(hk: 0xFFC72C)))
+                        }
+                        Spacer()
+                        if rendering {
+                            ProgressView().tint(Color(hk: 0xFFC72C)).scaleEffect(0.8)
+                                .padding(6)
+                                .background(Circle().fill(Color.black.opacity(0.45)))
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(12)
+                .allowsHitTesting(false)
             }
             .frame(maxHeight: .infinity)
 
             tabContent
+                .environment(\.editorFG, fg)
                 .frame(height: 196)
-                .background(Color(hk: 0x141416))
+                .background(panelBg)
 
             HStack(spacing: 8) {
                 Button { onClose() } label: {
                     Image(systemName: "xmark").font(.system(size: 17, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(fg)
                         .frame(width: 46, height: 46)
-                        .background(Circle().fill(Color.white.opacity(0.12)))
+                        .background(Circle().fill(fg.opacity(0.12)))
                 }
                 .buttonStyle(.plain)
                 HStack(spacing: 6) {
                     ForEach(tabs, id: \.self) { t in
                         Button { tab = t } label: {
                             Text(t).font(.system(size: 13.5, weight: tab == t ? .heavy : .regular))
-                                .foregroundColor(tab == t ? .white : .white.opacity(0.8))
+                                .foregroundColor(tab == t ? .white : fg.opacity(0.8))
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity).padding(.vertical, 9)
-                                .background(Capsule().fill(tab == t ? Color(hk: 0xE23A2E) : Color.white.opacity(0.10)))
+                                .background(Capsule().fill(tab == t ? Color(hk: 0xE23A2E) : fg.opacity(0.10)))
                         }
                         .buttonStyle(.plain)
                     }
@@ -5857,23 +5933,74 @@ struct PhotoEditorView: View {
                 .disabled(saving || sourceCI == nil)
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(Color.black)
+            .background(lightTheme ? Color(hk: 0xF2EFE9) : Color.black)
         }
         .background((lightTheme ? Color(hk: 0xF2EFE9) : Color.black).ignoresSafeArea())
         .onAppear { loadSource() }
         .onChange(of: params) { newValue in
             if newValue != lastParams {
-                undoStack.append(lastParams)
-                if undoStack.count > 40 { undoStack.removeFirst() }
+                // 拖动连续变化合并为一步撤销，不再每 tick 入栈刷视图
+                if Date().timeIntervalSince(lastUndoPush) > 0.8 {
+                    undoStack.append(lastParams)
+                    if undoStack.count > 40 { undoStack.removeFirst() }
+                    lastUndoPush = Date()
+                }
                 redoStack.removeAll()
                 lastParams = newValue
             }
             scheduleRender()
         }
+        .onChange(of: tab) { _ in scheduleRender() }
         .sheet(isPresented: $showExportShare) {
             if let exportURL { ShareSheet(items: [exportURL]) }
         }
         .sheet(isPresented: $showBlendPicker) { blendPicker }
+    }
+
+    /// 裁切框：裁切页预览显示未裁全图，框内为保留区，框外压暗 + 三分线 + 四角把手
+    private func cropFrameOverlay(fitRect: CGRect) -> some View {
+        let ratio = params.cropRatio > 0 ? CGFloat(params.cropRatio)
+            : fitRect.width / max(fitRect.height, 1)
+        let w = min(fitRect.width, fitRect.height * ratio)
+        let h = w / ratio
+        let rect = CGRect(x: fitRect.midX - w / 2, y: fitRect.midY - h / 2, width: w, height: h)
+        return ZStack {
+            Path { p in
+                p.addRect(fitRect)
+                p.addRect(rect)
+            }
+            .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
+            Path { p in
+                for i in 1...2 {
+                    let x = rect.minX + rect.width * CGFloat(i) / 3
+                    p.move(to: CGPoint(x: x, y: rect.minY)); p.addLine(to: CGPoint(x: x, y: rect.maxY))
+                    let y = rect.minY + rect.height * CGFloat(i) / 3
+                    p.move(to: CGPoint(x: rect.minX, y: y)); p.addLine(to: CGPoint(x: rect.maxX, y: y))
+                }
+            }
+            .stroke(Color.white.opacity(0.45), lineWidth: 0.8)
+            Rectangle().stroke(Color(hk: 0xFFC72C), lineWidth: 2)
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+            ForEach(0..<4, id: \.self) { corner in
+                let cx = corner % 2 == 0 ? rect.minX : rect.maxX
+                let cy = corner < 2 ? rect.minY : rect.maxY
+                Path { p in
+                    let dx: CGFloat = corner % 2 == 0 ? 18 : -18
+                    let dy: CGFloat = corner < 2 ? 18 : -18
+                    p.move(to: CGPoint(x: cx + dx, y: cy))
+                    p.addLine(to: CGPoint(x: cx, y: cy))
+                    p.addLine(to: CGPoint(x: cx, y: cy + dy))
+                }
+                .stroke(Color(hk: 0xFFC72C), lineWidth: 4)
+            }
+            Text(params.cropRatio > 0 ? params.cropLabel : "原始")
+                .font(.system(size: 11, weight: .bold)).foregroundColor(.black)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Capsule().fill(Color(hk: 0xFFC72C)))
+                .position(x: rect.midX, y: rect.minY + 16)
+        }
+        .allowsHitTesting(false)
     }
 
     @ViewBuilder
@@ -5893,15 +6020,15 @@ struct PhotoEditorView: View {
                             } label: {
                                 VStack(spacing: 4) {
                                     RoundedRectangle(cornerRadius: 3)
-                                        .stroke(params.cropLabel == opt.0 ? Color(hk: 0xFFC72C) : Color.white.opacity(0.5), lineWidth: 1.6)
+                                        .stroke(params.cropLabel == opt.0 ? Color(hk: 0xFFC72C) : fg.opacity(0.5), lineWidth: 1.6)
                                         .frame(width: opt.1 > 1.4 ? 34 : (opt.1 == 1 ? 22 : 24),
                                                height: opt.1 > 1.4 ? 16 : 24)
                                     Text(opt.0).font(.system(size: 11, weight: params.cropLabel == opt.0 ? .bold : .regular))
-                                        .foregroundColor(params.cropLabel == opt.0 ? Color(hk: 0xFFC72C) : .white.opacity(0.8))
+                                        .foregroundColor(params.cropLabel == opt.0 ? Color(hk: 0xFFC72C) : fg.opacity(0.8))
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 6)
                                 .background(RoundedRectangle(cornerRadius: 10)
-                                    .fill(params.cropLabel == opt.0 ? Color(hk: 0xFFC72C).opacity(0.16) : Color.white.opacity(0.06)))
+                                    .fill(params.cropLabel == opt.0 ? Color(hk: 0xFFC72C).opacity(0.16) : fg.opacity(0.06)))
                             }
                             .buttonStyle(.plain)
                         }
@@ -5915,7 +6042,7 @@ struct PhotoEditorView: View {
                     composeButton("顺时针", "rotate.right") { params.quarterTurns += 1 }
                     VStack(spacing: 2) {
                         Text("旋转 \(String(format: "%.1f°", params.fineRotate))")
-                            .font(.system(size: 10.5)).foregroundColor(.white.opacity(0.8))
+                            .font(.system(size: 10.5)).foregroundColor(fg.opacity(0.8))
                         Slider(value: $params.fineRotate, in: -15...15).tint(Color(hk: 0xFFC72C))
                             .frame(width: 110)
                     }
@@ -5947,13 +6074,13 @@ struct PhotoEditorView: View {
                     adjustSlider("通道 B", $params.chanB, 0.5...1.5)
                     adjustSlider("柔焦", $params.softFocus, 0...1)
                     HStack(spacing: 8) {
-                        Text("局部蒙版").font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
+                        Text("局部蒙版").font(.system(size: 12, weight: .semibold)).foregroundColor(fg)
                         ForEach(["无", "径向", "线性"], id: \.self) { m in
                             Button { params.maskType = m } label: {
                                 Text(m).font(.system(size: 11.5, weight: params.maskType == m ? .bold : .regular))
-                                    .foregroundColor(params.maskType == m ? .black : .white.opacity(0.8))
+                                    .foregroundColor(params.maskType == m ? .black : fg.opacity(0.8))
                                     .padding(.horizontal, 11).padding(.vertical, 6)
-                                    .background(Capsule().fill(params.maskType == m ? Color(hk: 0xFFC72C) : Color.white.opacity(0.10)))
+                                    .background(Capsule().fill(params.maskType == m ? Color(hk: 0xFFC72C) : fg.opacity(0.10)))
                             }
                             .buttonStyle(.plain)
                         }
@@ -5970,9 +6097,9 @@ struct PhotoEditorView: View {
                                     params.tint = wb.2
                                 } label: {
                                     Text(wb.0).font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(.white.opacity(0.85))
+                                        .foregroundColor(fg.opacity(0.85))
                                         .padding(.horizontal, 13).padding(.vertical, 8)
-                                        .background(Capsule().fill(Color.white.opacity(0.10)))
+                                        .background(Capsule().fill(fg.opacity(0.10)))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -6002,7 +6129,7 @@ struct PhotoEditorView: View {
                 }
                 .frame(maxWidth: .infinity)
                 HStack {
-                    Text("胶片模拟").font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
+                    Text("胶片模拟").font(.system(size: 12.5, weight: .semibold)).foregroundColor(fg)
                     Spacer()
                     Toggle("", isOn: $params.filmSim).labelsHidden().tint(Color(hk: 0xFFC72C))
                 }
@@ -6028,10 +6155,10 @@ struct PhotoEditorView: View {
                                 params.tint = wb.2
                             } label: {
                                 Text(wb.0).font(.system(size: 12, weight: .semibold))
-                                    .foregroundColor(abs(params.temperature - wb.1) < 5 && abs(params.tint - wb.2) < 1 ? .black : .white.opacity(0.85))
+                                    .foregroundColor(abs(params.temperature - wb.1) < 5 && abs(params.tint - wb.2) < 1 ? .black : fg.opacity(0.85))
                                     .padding(.horizontal, 13).padding(.vertical, 8)
                                     .background(Capsule().fill(abs(params.temperature - wb.1) < 5 && abs(params.tint - wb.2) < 1
-                                        ? Color(hk: 0xFFC72C) : Color.white.opacity(0.10)))
+                                        ? Color(hk: 0xFFC72C) : fg.opacity(0.10)))
                             }
                             .buttonStyle(.plain)
                         }
@@ -6046,7 +6173,7 @@ struct PhotoEditorView: View {
 
     private func adjustSlider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
         HStack(spacing: 10) {
-            Text(title).font(.system(size: 12)).foregroundColor(.white.opacity(0.85))
+            Text(title).font(.system(size: 12)).foregroundColor(fg.opacity(0.85))
                 .frame(width: 86, alignment: .leading)
             Slider(value: value, in: range).tint(Color(hk: 0xFFC72C))
             Text(String(format: "%.2f", value.wrappedValue))
@@ -6059,11 +6186,11 @@ struct PhotoEditorView: View {
     private func composeButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 17)).foregroundColor(.white)
-                Text(title).font(.system(size: 10.5)).foregroundColor(.white.opacity(0.8))
+                Image(systemName: symbol).font(.system(size: 17)).foregroundColor(fg)
+                Text(title).font(.system(size: 10.5)).foregroundColor(fg.opacity(0.8))
             }
             .frame(width: 62).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
+            .background(RoundedRectangle(cornerRadius: 10).fill(fg.opacity(0.07)))
         }
         .buttonStyle(.plain)
     }
@@ -6076,11 +6203,11 @@ struct PhotoEditorView: View {
                                          startPoint: .top, endPoint: .bottom))
                     .frame(width: 58, height: 58)
                     .overlay(Image(systemName: id.isEmpty ? "photo" : "camera.filters")
-                        .foregroundColor(params.presetId == id ? Color(hk: 0xFFC72C) : .white.opacity(0.7)))
+                        .foregroundColor(params.presetId == id ? Color(hk: 0xFFC72C) : fg.opacity(0.7)))
                     .overlay(RoundedRectangle(cornerRadius: 9)
                         .stroke(params.presetId == id ? Color(hk: 0xFFC72C) : Color.clear, lineWidth: 2))
                 Text(name).font(.system(size: 10.5, weight: params.presetId == id ? .bold : .regular))
-                    .foregroundColor(params.presetId == id ? Color(hk: 0xFFC72C) : .white.opacity(0.8))
+                    .foregroundColor(params.presetId == id ? Color(hk: 0xFFC72C) : fg.opacity(0.8))
                     .lineLimit(1).frame(width: 66)
             }
         }
@@ -6096,16 +6223,16 @@ struct PhotoEditorView: View {
                         Button { params.frameLabel = name } label: {
                             VStack(spacing: 4) {
                                 RoundedRectangle(cornerRadius: 3)
-                                    .stroke(params.frameLabel == name ? Color(hk: 0xFFC72C) : Color.white.opacity(0.55), lineWidth: 1.8)
+                                    .stroke(params.frameLabel == name ? Color(hk: 0xFFC72C) : fg.opacity(0.55), lineWidth: 1.8)
                                     .frame(width: 40, height: 28)
-                                    .overlay(RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.18))
+                                    .overlay(RoundedRectangle(cornerRadius: 2).fill(fg.opacity(0.18))
                                         .frame(width: 28, height: 18))
                                 Text(name).font(.system(size: 10.5, weight: params.frameLabel == name ? .bold : .regular))
-                                    .foregroundColor(params.frameLabel == name ? Color(hk: 0xFFC72C) : .white.opacity(0.8))
+                                    .foregroundColor(params.frameLabel == name ? Color(hk: 0xFFC72C) : fg.opacity(0.8))
                             }
                             .padding(.horizontal, 8).padding(.vertical, 6)
                             .background(RoundedRectangle(cornerRadius: 10)
-                                .fill(params.frameLabel == name ? Color(hk: 0xFFC72C).opacity(0.16) : Color.white.opacity(0.06)))
+                                .fill(params.frameLabel == name ? Color(hk: 0xFFC72C).opacity(0.16) : fg.opacity(0.06)))
                         }
                         .buttonStyle(.plain)
                     }
@@ -6114,22 +6241,22 @@ struct PhotoEditorView: View {
             }
             HStack(spacing: 14) {
                 Toggle("LED 日期印记", isOn: $params.ledStamp)
-                    .font(.system(size: 12.5)).foregroundColor(.white).tint(Color(hk: 0xFFC72C))
+                    .font(.system(size: 12.5)).foregroundColor(fg).tint(Color(hk: 0xFFC72C))
                     .frame(width: 150)
                 TextField("签名水印", text: $params.signature)
-                    .font(.system(size: 13)).foregroundColor(.white)
+                    .font(.system(size: 13)).foregroundColor(fg)
                     .padding(.horizontal, 10).padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.10)))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(fg.opacity(0.10)))
             }
             .padding(.horizontal, 16)
             HStack(spacing: 8) {
-                Text("双重曝光").font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
+                Text("双重曝光").font(.system(size: 12.5, weight: .semibold)).foregroundColor(fg)
                 ForEach(["正常", "滤色", "正片叠底", "叠加"], id: \.self) { mode in
                     Button { params.blendMode = mode } label: {
                         Text(mode).font(.system(size: 11.5, weight: params.blendMode == mode ? .bold : .regular))
-                            .foregroundColor(params.blendMode == mode ? .black : .white.opacity(0.8))
+                            .foregroundColor(params.blendMode == mode ? .black : fg.opacity(0.8))
                             .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(Capsule().fill(params.blendMode == mode ? Color(hk: 0xFFC72C) : Color.white.opacity(0.10)))
+                            .background(Capsule().fill(params.blendMode == mode ? Color(hk: 0xFFC72C) : fg.opacity(0.10)))
                     }
                     .buttonStyle(.plain)
                 }
@@ -6143,7 +6270,7 @@ struct PhotoEditorView: View {
 
     private var blendPicker: some View {
         VStack(spacing: 12) {
-            Text("选择叠加照片").font(.system(size: 16, weight: .bold)).foregroundColor(.white)
+            Text("选择叠加照片").font(.system(size: 16, weight: .bold)).foregroundColor(fg)
             ScrollView {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
                     ForEach(recentAssets, id: \.localIdentifier) { a in
@@ -6262,17 +6389,29 @@ struct PhotoEditorView: View {
     }
     @State private var fullCI: CIImage? = nil
 
+    /// 串行合并渲染：拖动参数时只渲染最新一帧，不再并发排队互相抢 CPU 闪烁；
+    /// 边框/LED/签名直接进预览（此前只在保存时加，换边框只闪一下没效果）；
+    /// 裁切页渲染未裁全图，配合裁切框看保留区。
     private func scheduleRender() {
         guard let sourceCI else { return }
-        renderToken += 1
-        let token = renderToken
-        let p = params
+        var p = params
+        if tab == "裁切" { p.cropRatio = 0 }
+        if renderBusy {
+            pendingRender = p
+            return
+        }
+        renderBusy = true
         rendering = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            let img = PhotoEditEngine.uiImage(PhotoEditEngine.render(sourceCI, p))
+        renderQueue.async {
+            let base = PhotoEditEngine.uiImage(PhotoEditEngine.render(sourceCI, p))
+            let img = base.map { Self.decorate($0, params: p, blend: nil) }
             DispatchQueue.main.async {
-                if token == renderToken {
-                    preview = img
+                if let img { preview = img }
+                renderBusy = false
+                if pendingRender != nil {
+                    pendingRender = nil
+                    scheduleRender()
+                } else {
                     rendering = false
                 }
             }

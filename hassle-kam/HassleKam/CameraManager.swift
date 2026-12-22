@@ -20,10 +20,19 @@ struct HKPreviewConfig {
     var lowPower = false
 }
 
+/// 预览帧独立发布：30fps 帧只通知取景小视图，
+/// 不再让整个拍摄页（6600 行视图树）每帧重绘——取景卡顿主因。
+@MainActor
+final class PreviewFrameStore: ObservableObject {
+    @Published var image: UIImage?
+}
+
 @MainActor
 final class CameraManager: NSObject, ObservableObject {
     // MARK: Published 状态（UI 绑定）
-    @Published var previewImage: UIImage?
+    let previewStore = PreviewFrameStore()
+    /// 最近一帧（普通属性，供拍照就绪判断/缩略图/边框预览读取，不触发 UI 刷新）
+    var previewImage: UIImage?
     @Published var authorized = false
     @Published var statusText = "" {
         didSet {
@@ -1774,6 +1783,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.previewImage = preview
+            self.previewStore.image = preview
             if let hist { self.histogram = hist }
             if !self.manualExposure {
                 if let isoReading { self.iso = isoReading }
