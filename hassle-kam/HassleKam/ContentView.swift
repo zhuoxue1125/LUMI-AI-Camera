@@ -335,8 +335,7 @@ struct LeatherView: View {
                                 .shadow(color: .black.opacity(0.35), radius: 1.5, y: 1)
                         }
                     }
-                    .frame(height: UIScreen.main.bounds.width > UIScreen.main.bounds.height ? 150 : 192)
-                    Rectangle().fill(stripe).frame(height: mode == .kodak ? 5 : 2.5)
+                    .frame(height: UIScreen.main.bounds.width > UIScreen.main.bounds.height ? 92 : 126)
                     Spacer()
                 }
             }
@@ -2081,7 +2080,7 @@ struct ContentView: View {
             })
         }
         .padding(.horizontal, 10)
-        .padding(.top, 6).padding(.bottom, 2)
+        .padding(.top, 2).padding(.bottom, 0)
     }
 
     private var topPanelOverlay: some View {
@@ -2158,24 +2157,22 @@ struct ContentView: View {
             UISelectionFeedbackGenerator().selectionChanged()
             showSkinPicker = true
         } label: {
-            VStack(spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(xcamMode.brandTitle)
                     .font(xcamMode == .leica
-                          ? .system(size: 24, weight: .semibold, design: .serif)
-                          : .system(size: xcamMode == .afp || xcamMode == .hassel ? 21 : 26,
-                                    weight: .heavy))
-                    .tracking(xcamMode == .leica ? 6 : 3)
+                          ? .system(size: 15, weight: .semibold, design: .serif)
+                          : .system(size: 15, weight: .heavy))
+                    .tracking(xcamMode == .leica ? 4 : 2)
                     .foregroundColor(palette.plateText)
-                    .shadow(color: Color.black.opacity(0.25), radius: 0, x: 0, y: 0.7)
                     .lineLimit(1)
                 Text(xcamMode.brandSubtitle)
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .tracking(2.6)
+                    .font(.system(size: 7.5, weight: .semibold))
+                    .tracking(2)
                     .foregroundColor(palette.plateText.opacity(0.62))
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, isLandscapeUI ? 1 : 5)
+            .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2183,7 +2180,7 @@ struct ContentView: View {
 
     private var modeCapsuleRow: some View {
         // v1.4.8 固定布局：取景框下焦段胶囊居中一行，模式胶囊居中一行（全品牌同位）
-        VStack(spacing: 6) {
+        VStack(spacing: 4) {
             HStack(spacing: 8) {
                 focalRuler
                 flipCameraButton
@@ -2192,8 +2189,8 @@ struct ContentView: View {
             HStack(spacing: 8) { capsuleButtons }
                 .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8).padding(.bottom, 2)
+        .padding(.horizontal, 10)
+        .padding(.top, 4).padding(.bottom, 0)
     }
 
     /// 横屏：模式胶囊独占一行居中
@@ -2228,11 +2225,11 @@ struct ContentView: View {
                 }
             } label: {
                 Text(pair.element)
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 11.5, weight: .bold))
                     .lineLimit(1).fixedSize()
                     .foregroundColor(active ? Color.black.opacity(0.85) : palette.bodyText.opacity(0.85))
-                    .padding(.horizontal, 12).padding(.vertical, 10)
-                    .frame(minHeight: 44).contentShape(Capsule())
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .frame(minHeight: 36).contentShape(Capsule())
                     .background(Capsule().fill(active
                         ? LinearGradient(colors: [palette.accent, palette.accent.opacity(0.82)],
                                          startPoint: .top, endPoint: .bottom)
@@ -2262,7 +2259,7 @@ struct ContentView: View {
     private var focalRuler: some View {
         ZStack {
             FocalTicksView(frac: focalFrac, accent: palette.accent)
-                .frame(height: 44)
+                .frame(height: 40)
             HStack(spacing: 0) {
                 ForEach(["0.5×", "1×", "3×", "5×", "25×"], id: \.self) { focal in
                     Button {
@@ -2279,14 +2276,14 @@ struct ContentView: View {
                             .overlay(Capsule().stroke(selectedFocal == focal ? palette.accent
                                                                              : Color.clear,
                                                       lineWidth: 1.5))
-                            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                            .frame(maxWidth: .infinity, minHeight: 40).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 48)
+        .frame(height: 42)
         .background(RoundedRectangle(cornerRadius: 12)
             .fill(LinearGradient(colors: [Color.black.opacity(0.66), palette.bodyTop.opacity(0.92)],
                                  startPoint: .top, endPoint: .bottom)))
@@ -2362,7 +2359,7 @@ struct ContentView: View {
     }
 
     private var intensityGrainRow: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 3) {
             HStack(spacing: 10) {
                 Text("胶片强度 \(Int(settings.lutIntensity * 100))%")
                     .font(.system(size: 11, weight: .semibold))
@@ -2376,27 +2373,9 @@ struct ContentView: View {
                 }
                 .tint(palette.accent)
             }
-            if isLandscapeUI {
-                // 横屏右列高度紧：颗粒+手动四按钮并一行
-                HStack(spacing: 6) {
-                    grainCapsule("细颗粒", coarse: false)
-                    grainCapsule("粗颗粒", coarse: true)
-                    manualCapsule("手动对焦", icon: "scope", active: manualFocusOn) {
-                        manualFocusOn.toggle()
-                        camera.manualFocus = manualFocusOn ? Float(manualFocusValue) : nil
-                        camera.applyManualFocus()
-                    }
-                    manualCapsule("手动参数", icon: "slider.horizontal.3", active: showManualParams) {
-                        showManualParams.toggle()
-                    }
-                }
-            } else {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 grainCapsule("细颗粒", coarse: false)
-                grainCapsule("粗颗粒 · 更明显", coarse: true)
-            }
-            // 胶片强度底下：手动对焦 / 手动参数 两个按钮
-            HStack(spacing: 8) {
+                grainCapsule("粗颗粒", coarse: true)
                 manualCapsule("手动对焦", icon: "scope", active: manualFocusOn) {
                     manualFocusOn.toggle()
                     camera.manualFocus = manualFocusOn ? Float(manualFocusValue) : nil
@@ -2406,11 +2385,10 @@ struct ContentView: View {
                     showManualParams.toggle()
                 }
             }
-            }
             if showManualParams { manualParamsPanel }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 4).padding(.bottom, 2)
+        .padding(.horizontal, 10)
+        .padding(.top, 2).padding(.bottom, 0)
     }
 
     private func grainCapsule(_ label: String, coarse: Bool) -> some View {
@@ -2424,9 +2402,9 @@ struct ContentView: View {
             }
         } label: {
             Text(label)
-                .font(.system(size: 11.5, weight: .bold))
+                .font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
                 .foregroundColor(active ? Color.black.opacity(0.85) : palette.bodyText.opacity(0.85))
-                .frame(maxWidth: .infinity, minHeight: isLandscapeUI ? 36 : 44).padding(.vertical, isLandscapeUI ? 2 : 6).contentShape(Capsule())
+                .frame(maxWidth: .infinity, minHeight: 34).padding(.vertical, 2).contentShape(Capsule())
                 .background(Capsule().fill(active
                     ? LinearGradient(colors: [palette.accent, palette.accent.opacity(0.82)],
                                      startPoint: .top, endPoint: .bottom)
@@ -2443,12 +2421,12 @@ struct ContentView: View {
             UISelectionFeedbackGenerator().selectionChanged()
             withAnimation(.easeInOut(duration: 0.2)) { action() }
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 11, weight: .bold))
-                Text(label).font(.system(size: 11.5, weight: .bold))
+            HStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 10, weight: .bold))
+                Text(label).font(.system(size: 11, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundColor(active ? Color.black.opacity(0.85) : palette.bodyText.opacity(0.9))
-            .frame(maxWidth: .infinity, minHeight: isLandscapeUI ? 36 : 44).padding(.vertical, isLandscapeUI ? 2 : 6).contentShape(Capsule())
+            .frame(maxWidth: .infinity, minHeight: 34).padding(.vertical, 2).contentShape(Capsule())
             .background(Capsule().fill(active
                 ? LinearGradient(colors: [palette.accent, palette.accent.opacity(0.82)],
                                  startPoint: .top, endPoint: .bottom)
@@ -2564,11 +2542,11 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.42)))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.hairline, lineWidth: 0.8))
         .padding(.horizontal, 10)
-        .padding(.top, 5)
+        .padding(.top, 3)
     }
 
     private func paramCell(_ label: String, _ value: String) -> some View {
@@ -3351,8 +3329,8 @@ struct ContentView: View {
     // Viewfinder: bezel, preview, overlays.
     private var viewfinderArea: some View {
         GeometryReader { geo in
-            let availW = geo.size.width - 16
-            let availH = geo.size.height - 8
+            let availW = geo.size.width - 8
+            let availH = geo.size.height - 4
             let ratio = camera.effectiveRatio
             let w = min(availW, availH * ratio)
             let h = w / ratio
