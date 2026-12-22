@@ -289,7 +289,7 @@ final class CameraManager: NSObject, ObservableObject {
                 self.photoOutput.maxPhotoQualityPrioritization = .quality
                 self.photoOutput.isHighResolutionCaptureEnabled = true
             }
-            self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+            self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
             self.videoOutput.alwaysDiscardsLateVideoFrames = true
             self.videoOutput.setSampleBufferDelegate(self, queue: self.videoQueue)
             if self.session.canAddOutput(self.videoOutput) { self.session.addOutput(self.videoOutput) }
@@ -1680,15 +1680,17 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         // 长边压到 960 + 轻量色彩链（无颗粒/暗角），只把成品图发回主线程。
         let cfg = currentPreviewConfig()
         var raw = CIImage(cvPixelBuffer: pb)
+        // 先降采样再旋转/裁切/滤镜：前摄 .photo 帧可达 12MP，
+        // 全尺寸进滤镜链是卡顿主因；预览长边 720 足够取景
+        let rawLong = max(raw.extent.width, raw.extent.height)
+        if rawLong > 720 {
+            let scale = 720 / rawLong
+            raw = raw.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
         // 前摄预览向左转 90°（逆时针）：连接角在部分输出上不生效，
         // 显式 CI 旋转保证取景方向与用户反馈一致，裁切前旋转保画幅。
         if cfg.isFront { raw = raw.oriented(.left) }
         var img = ImagePipeline.crop(raw, ratio: cfg.ratio)
-        let longSide = max(img.extent.width, img.extent.height)
-        if longSide > 960 {
-            let scale = 960 / longSide
-            img = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        }
         img = ImagePipeline.applyPreview(img, preset: cfg.preset, lut: cfg.lut,
                                          intensity: cfg.intensity, postAdjust: cfg.postAdjust)
         if cfg.zebra { img = applyZebra(to: img) }
@@ -1700,7 +1702,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         var isoReading: Float?
         var shutterReading: Double?
         var focusText: String?
-        if now - lastHistogramTime > 0.5 {
+        if now - lastHistogramTime > 1.0 {
             lastHistogramTime = now
             hist = computeHistogram(img)
             if let dev = device {
