@@ -730,9 +730,11 @@ final class MotionOrientationMonitor: ObservableObject {
             // 平放时保持上一方向；阈值+迟滞防抖
             let x = a.x, y = a.y
             guard abs(x) > 0.55 || abs(y) > 0.55 else { return }
+            // UIDeviceOrientation 定义：landscapeLeft=机顶朝左/Home 在右
+            // （手机逆时针左转），此时重力沿 -x；landscapeRight 反之 a.x>0。
             let next: UIDeviceOrientation
             if abs(x) > abs(y) + 0.18 {
-                next = x > 0 ? .landscapeLeft : .landscapeRight
+                next = x > 0 ? .landscapeRight : .landscapeLeft
             } else if abs(y) > abs(x) + 0.18 {
                 next = y < 0 ? .portrait : .portraitUpsideDown
             } else { return }
@@ -1347,6 +1349,7 @@ struct ContentView: View {
         switch deviceOrientation {
         case .landscapeLeft: return 90
         case .landscapeRight: return -90
+        case .portraitUpsideDown: return 180
         default: return 0
         }
     }
@@ -1819,8 +1822,8 @@ struct ContentView: View {
     private var cameraView: some View {
         GeometryReader { geo in
             cameraContent
-                .frame(width: controlRotation == 0 ? geo.size.width : geo.size.height,
-                       height: controlRotation == 0 ? geo.size.height : geo.size.width)
+                .frame(width: abs(controlRotation) == 90 ? geo.size.height : geo.size.width,
+                       height: abs(controlRotation) == 90 ? geo.size.width : geo.size.height)
                 .rotationEffect(.degrees(controlRotation))
                 .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 .animation(.easeInOut(duration: 0.3), value: controlRotation)
@@ -3291,8 +3294,8 @@ struct ContentView: View {
                 Image(uiImage: img)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: controlRotation == 0 ? w : h,
-                           height: controlRotation == 0 ? h : w)
+                    .frame(width: abs(controlRotation) == 90 ? h : w,
+                           height: abs(controlRotation) == 90 ? w : h)
                     .clipped()
                     .rotationEffect(.degrees(-controlRotation))
             } else {
@@ -4028,8 +4031,8 @@ struct ContentView: View {
                                   showFramePicker = true
                               }
                           })
-            .frame(width: controlRotation == 0 ? geo.size.width : geo.size.height,
-                   height: controlRotation == 0 ? geo.size.height : geo.size.width)
+            .frame(width: abs(controlRotation) == 90 ? geo.size.height : geo.size.width,
+                   height: abs(controlRotation) == 90 ? geo.size.width : geo.size.height)
             .rotationEffect(.degrees(controlRotation))
             .position(x: geo.size.width / 2, y: geo.size.height / 2)
             .animation(.easeInOut(duration: 0.3), value: controlRotation)
