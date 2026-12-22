@@ -2350,6 +2350,21 @@ struct ContentView: View {
                 }
                 .tint(palette.accent)
             }
+            if isLandscapeUI {
+                // 横屏右列高度紧：颗粒+手动四按钮并一行
+                HStack(spacing: 6) {
+                    grainCapsule("细颗粒", coarse: false)
+                    grainCapsule("粗颗粒", coarse: true)
+                    manualCapsule("手动对焦", icon: "scope", active: manualFocusOn) {
+                        manualFocusOn.toggle()
+                        camera.manualFocus = manualFocusOn ? Float(manualFocusValue) : nil
+                        camera.applyManualFocus()
+                    }
+                    manualCapsule("手动参数", icon: "slider.horizontal.3", active: showManualParams) {
+                        showManualParams.toggle()
+                    }
+                }
+            } else {
             HStack(spacing: 8) {
                 grainCapsule("细颗粒", coarse: false)
                 grainCapsule("粗颗粒 · 更明显", coarse: true)
@@ -2364,6 +2379,7 @@ struct ContentView: View {
                 manualCapsule("手动参数", icon: "slider.horizontal.3", active: showManualParams) {
                     showManualParams.toggle()
                 }
+            }
             }
             if showManualParams { manualParamsPanel }
         }
@@ -2384,7 +2400,7 @@ struct ContentView: View {
             Text(label)
                 .font(.system(size: 11.5, weight: .bold))
                 .foregroundColor(active ? Color.black.opacity(0.85) : palette.bodyText.opacity(0.85))
-                .frame(maxWidth: .infinity, minHeight: 44).padding(.vertical, 6).contentShape(Capsule())
+                .frame(maxWidth: .infinity, minHeight: isLandscapeUI ? 36 : 44).padding(.vertical, isLandscapeUI ? 2 : 6).contentShape(Capsule())
                 .background(Capsule().fill(active
                     ? LinearGradient(colors: [palette.accent, palette.accent.opacity(0.82)],
                                      startPoint: .top, endPoint: .bottom)
@@ -2406,7 +2422,7 @@ struct ContentView: View {
                 Text(label).font(.system(size: 11.5, weight: .bold))
             }
             .foregroundColor(active ? Color.black.opacity(0.85) : palette.bodyText.opacity(0.9))
-            .frame(maxWidth: .infinity, minHeight: 44).padding(.vertical, 6).contentShape(Capsule())
+            .frame(maxWidth: .infinity, minHeight: isLandscapeUI ? 36 : 44).padding(.vertical, isLandscapeUI ? 2 : 6).contentShape(Capsule())
             .background(Capsule().fill(active
                 ? LinearGradient(colors: [palette.accent, palette.accent.opacity(0.82)],
                                  startPoint: .top, endPoint: .bottom)
