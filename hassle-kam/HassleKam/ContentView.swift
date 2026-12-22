@@ -2740,16 +2740,16 @@ struct ContentView: View {
                                 VStack(spacing: 4) {
                                     if let img = framePreviews[f] {
                                         Image(uiImage: img).resizable().scaledToFit()
-                                            .frame(width: 62, height: 52)
+                                            .frame(width: 104, height: 88)
                                             .clipShape(RoundedRectangle(cornerRadius: 6))
                                     } else {
                                         RoundedRectangle(cornerRadius: 6)
                                             .fill(Color.white.opacity(0.08))
-                                            .frame(width: 62, height: 52)
+                                            .frame(width: 104, height: 88)
                                     }
-                                    Text(f.name).font(.system(size: 9.5, weight: selected ? .bold : .regular))
+                                    Text(f.name).font(.system(size: 11, weight: selected ? .bold : .regular))
                                         .foregroundColor(selected ? palette.accent : Color.white.opacity(0.65))
-                                        .lineLimit(1).frame(width: 68)
+                                        .lineLimit(1).frame(width: 110)
                                 }
                                 .padding(5)
                                 .background(RoundedRectangle(cornerRadius: 10)
