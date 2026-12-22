@@ -1905,8 +1905,8 @@ struct ContentView: View {
                             showPro = true
                         })
                     }
-                    .frame(width: 58)
-                    .padding(.vertical, 10).padding(.leading, 4)
+                    .frame(width: 50)
+                    .padding(.vertical, 8).padding(.leading, 2)
                     VStack(spacing: 0) {
                         viewfinderArea
                         if manualFocusOn { manualFocusBar }
@@ -1925,7 +1925,7 @@ struct ContentView: View {
                         Spacer(minLength: 2)
                         shutterDeck
                     }
-                    .frame(width: 340)
+                    .frame(width: 300)
                     .padding(.vertical, 4)
                 }
             } else {
@@ -2577,7 +2577,7 @@ struct ContentView: View {
                     .frame(width: 46, height: 46)
                     EngravedLabel(text: "相册", size: 8, color: palette.dimText, tracking: 1.8)
                 }
-                .frame(maxWidth: .infinity, minHeight: 86)
+                .frame(maxWidth: .infinity, minHeight: isLandscapeUI ? 72 : 86)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -2592,7 +2592,7 @@ struct ContentView: View {
                         .frame(width: 46, height: 46)
                     EngravedLabel(text: "暗房", size: 8, color: palette.dimText, tracking: 1.8)
                 }
-                .frame(maxWidth: .infinity, minHeight: 86)
+                .frame(maxWidth: .infinity, minHeight: isLandscapeUI ? 72 : 86)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -2604,7 +2604,8 @@ struct ContentView: View {
                               camera.burstStart()
                           },
                           onBurstStop: { camera.burstStop() })
-                .frame(maxWidth: .infinity, minHeight: 86)
+                .scaleEffect(isLandscapeUI ? 0.82 : 1)
+                .frame(maxWidth: .infinity, minHeight: isLandscapeUI ? 72 : 86)
             Button {
                 UISelectionFeedbackGenerator().selectionChanged()
                 setAspect(aspects[(aspectIndex + 1) % aspects.count])
@@ -2617,7 +2618,7 @@ struct ContentView: View {
                         .font(.system(size: 8, weight: .semibold, design: .monospaced))
                         .foregroundColor(palette.dimText).lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, minHeight: 86)
+                .frame(maxWidth: .infinity, minHeight: isLandscapeUI ? 72 : 86)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -2632,7 +2633,7 @@ struct ContentView: View {
                         .frame(width: 46, height: 46)
                     EngravedLabel(text: "设置", size: 8, color: palette.dimText, tracking: 1.8)
                 }
-                .frame(maxWidth: .infinity, minHeight: 86)
+                .frame(maxWidth: .infinity, minHeight: isLandscapeUI ? 72 : 86)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
