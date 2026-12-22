@@ -956,11 +956,23 @@ struct FrameTextSettings: Codable, Equatable {
     var showLocation: Bool = true
     /// 获取 GPS 并写入照片 EXIF
     var locationEnabled: Bool = true
+    /// 水印 Logo 文字标（空=边框默认品牌字；文字自绘近似，不复制商标图）
+    var logoChoice: String = ""
+    var logoScale: Double = 1.0
+    /// 边距 窄/中/宽
+    var marginChoice: String = "中"
+    /// 玻璃背景模糊 亮/中/暗
+    var glassOn: Bool = false
+    var glassTone: String = "中"
+    /// 偏好 OFF/参数/经纬度/地址/日期/滤镜
+    var prefChoice: String = "OFF"
+    var showBrandText: Bool = true
 
     enum CodingKeys: String, CodingKey {
         case fontChoice, brandText, subText, showAspect, showPreset, showFocal
         case showISO, showShutter, showDate, photographerName, copyrightText
         case showPhotographer, showLocation, locationEnabled
+        case logoChoice, logoScale, marginChoice, glassOn, glassTone, prefChoice, showBrandText
     }
     init() {}
     init(fontChoice: String) { self.fontChoice = fontChoice }
@@ -980,6 +992,13 @@ struct FrameTextSettings: Codable, Equatable {
         showPhotographer = try c.decodeIfPresent(Bool.self, forKey: .showPhotographer) ?? true
         showLocation = try c.decodeIfPresent(Bool.self, forKey: .showLocation) ?? true
         locationEnabled = try c.decodeIfPresent(Bool.self, forKey: .locationEnabled) ?? true
+        logoChoice = try c.decodeIfPresent(String.self, forKey: .logoChoice) ?? ""
+        logoScale = try c.decodeIfPresent(Double.self, forKey: .logoScale) ?? 1.0
+        marginChoice = try c.decodeIfPresent(String.self, forKey: .marginChoice) ?? "中"
+        glassOn = try c.decodeIfPresent(Bool.self, forKey: .glassOn) ?? false
+        glassTone = try c.decodeIfPresent(String.self, forKey: .glassTone) ?? "中"
+        prefChoice = try c.decodeIfPresent(String.self, forKey: .prefChoice) ?? "OFF"
+        showBrandText = try c.decodeIfPresent(Bool.self, forKey: .showBrandText) ?? true
     }
 
     static let storageKey = "xcam.frameText"
@@ -1068,18 +1087,29 @@ enum FrameRenderer {
         if text.showPhotographer, !photographer.isEmpty {
             paramParts.append("© \(photographer)")
         }
+        switch text.prefChoice {
+        case "参数": paramParts = paramParts.filter { $0.contains("ISO") || $0.contains("/") || $0.contains("mm") || $0.contains("×") }
+        case "地址", "经纬度": paramParts = paramParts.filter { $0 == locationText }
+        case "日期": paramParts = []
+        case "滤镜": paramParts = paramParts.filter { $0 == presetName }
+        default: break
+        }
         let params = paramParts.joined(separator: "  ")
         let aspectText = text.showAspect ? aspectLabel : ""
         let brandOverride = text.brandText.trimmingCharacters(in: .whitespaces)
         let subOverride = text.subText.trimmingCharacters(in: .whitespaces)
-        func brand(_ fallback: String) -> String { brandOverride.isEmpty ? fallback : brandOverride }
+        func brand(_ fallback: String) -> String {
+            if !text.showBrandText { return "" }
+            if !brandOverride.isEmpty { return brandOverride }
+            return text.logoChoice.isEmpty ? fallback : text.logoChoice
+        }
         let dateFmt = DateFormatter()
         dateFmt.dateFormat = "yyyy-MM-dd"
         let dateText = text.showDate ? dateFmt.string(from: Date()) : ""
 
         // border = 左右/顶边宽（afp/kodak 另有顶带），bottom = 底带高
-        let border: CGFloat
-        let topBand: CGFloat
+        var border: CGFloat
+        var topBand: CGFloat
         var bottom: CGFloat
         let background: UIColor
         switch style {
@@ -1118,6 +1148,8 @@ enum FrameRenderer {
             return photo
         }
 
+        let marginScale: CGFloat = text.marginChoice == "窄" ? 0.65 : text.marginChoice == "宽" ? 1.45 : 1.0
+        border *= marginScale; topBand *= marginScale; bottom *= marginScale
         // 智能换行预扩高：信息行估算超过一行时底带自动加高，容纳两行排版不重叠
         if bottom > 0 {
             let approxCharW = max(20, w * 0.028) * 0.58
@@ -1132,11 +1164,25 @@ enum FrameRenderer {
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         return renderer.image { ctx in
-            background.setFill()
-            ctx.fill(CGRect(origin: .zero, size: size))
+            if text.glassOn, let ci = CIImage(image: photo),
+               let blur = CIFilter(name: "CIGaussianBlur") {
+                blur.setValue(ci, forKey: kCIInputImageKey)
+                blur.setValue(max(18, w * 0.045), forKey: kCIInputRadiusKey)
+                if let out = blur.outputImage?.cropped(to: ci.extent),
+                   let cg = CIContext().createCGImage(out, from: ci.extent) {
+                    UIImage(cgImage: cg).draw(in: CGRect(origin: .zero, size: size))
+                } else { background.setFill(); ctx.fill(CGRect(origin: .zero, size: size)) }
+                let toneAlpha: CGFloat = text.glassTone == "亮" ? 0.45 : text.glassTone == "暗" ? 0.45 : 0.22
+                (text.glassTone == "暗" ? UIColor.black : UIColor.white)
+                    .withAlphaComponent(toneAlpha).setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+            } else {
+                background.setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+            }
             photo.draw(in: CGRect(x: border, y: topBand, width: w, height: photo.size.height))
             let stripTop = topBand + photo.size.height
-            let fontSize = max(20, w * 0.028)
+            let fontSize = max(20, w * 0.028) * CGFloat(min(max(text.logoScale, 0.7), 1.5))
             let ink = UIColor(white: 0.15, alpha: 1)
 
             func drawCentered(_ text: String, y: CGFloat, font: UIFont, color: UIColor, kern: CGFloat = 0) {

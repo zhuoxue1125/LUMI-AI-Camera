@@ -1311,6 +1311,8 @@ struct ContentView: View {
     @State private var showFramePicker = false
     @State private var framePreviews: [FrameStyle: UIImage] = [:]
     @State private var showFrameTextInPicker = false
+    @State private var frameTab = "Logo"
+    @State private var frameTextLocal = FrameTextSettings.load()
     @State private var pinchBaseZoom: CGFloat = 1
     @State private var zoomHUDUntil: Date = .distantPast
     @State private var evDragBase: Double? = nil
@@ -2645,102 +2647,239 @@ struct ContentView: View {
     // MARK: - 边框选择弹窗（设置里入口）
 
     private var framePickerOverlay: some View {
+        // 水印边框面板：顶部样式横滑缩略图 + Logo/参数/玻璃三页签
         ZStack {
             Color.black.opacity(0.62).ignoresSafeArea()
                 .onTapGesture { showFramePicker = false }
-            VStack(spacing: 0) {
+            VStack(spacing: 10) {
                 HStack {
-                    Text("选择边框（\(xcamMode.name)独立）")
+                    Text("水印边框（\(xcamMode.name)独立）")
                         .font(.system(size: 15, weight: .bold)).foregroundColor(.white)
                     Spacer()
                     Button { showFramePicker = false } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 21)).foregroundColor(Color.white.opacity(0.5))
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.bottom, 8)
-                ScrollView(showsIndicators: false) {
-                    LazyVStack(spacing: 7) {
+                // 顶部边框样式横滑缩略图
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
                         ForEach(frameStyles, id: \.self) { f in
                             let selected = settings.frameOn && frameStyle == f
                                 || (!settings.frameOn && f == .none)
                             Button {
                                 UISelectionFeedbackGenerator().selectionChanged()
                                 setFrameStyle(f)
-                                showFramePicker = false
                             } label: {
-                                HStack(spacing: 12) {
+                                VStack(spacing: 4) {
                                     if let img = framePreviews[f] {
-                                        Image(uiImage: img)
-                                            .resizable().scaledToFit()
-                                            .frame(width: 64, height: 48)
-                                            .clipShape(RoundedRectangle(cornerRadius: 5))
-                                            .overlay(RoundedRectangle(cornerRadius: 5)
-                                                .stroke(Color.white.opacity(0.25), lineWidth: 0.8))
+                                        Image(uiImage: img).resizable().scaledToFit()
+                                            .frame(width: 62, height: 52)
+                                            .clipShape(RoundedRectangle(cornerRadius: 6))
                                     } else {
-                                        RoundedRectangle(cornerRadius: 5)
+                                        RoundedRectangle(cornerRadius: 6)
                                             .fill(Color.white.opacity(0.08))
-                                            .frame(width: 64, height: 48)
+                                            .frame(width: 62, height: 52)
                                     }
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(f.name)
-                                            .font(.system(size: 13.5, weight: selected ? .bold : .regular))
-                                            .foregroundColor(selected ? Color.black.opacity(0.85)
-                                                             : Color.white.opacity(0.88))
-                                        Text(f.sceneNote)
-                                            .font(.system(size: 10.5))
-                                            .foregroundColor(selected ? Color.black.opacity(0.55)
-                                                             : Color.white.opacity(0.45))
-                                    }
-                                    Spacer()
-                                    if selected {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 12, weight: .heavy))
-                                            .foregroundColor(Color.black.opacity(0.8))
-                                    }
+                                    Text(f.name).font(.system(size: 9.5, weight: selected ? .bold : .regular))
+                                        .foregroundColor(selected ? palette.accent : Color.white.opacity(0.65))
+                                        .lineLimit(1).frame(width: 68)
                                 }
-                                .padding(.horizontal, 14).padding(.vertical, 9)
+                                .padding(5)
                                 .background(RoundedRectangle(cornerRadius: 10)
-                                    .fill(selected ? palette.accent : Color.white.opacity(0.045)))
+                                    .fill(selected ? palette.accent.opacity(0.16) : Color.white.opacity(0.04)))
                                 .overlay(RoundedRectangle(cornerRadius: 10)
-                                    .stroke(selected ? palette.accent : Color.white.opacity(0.10), lineWidth: 1))
+                                    .stroke(selected ? palette.accent : Color.white.opacity(0.12),
+                                            lineWidth: selected ? 1.8 : 1))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
+                    }
+                    .padding(.vertical, 2)
+                }
+                // 三页签
+                HStack(spacing: 0) {
+                    ForEach(["Logo", "参数", "玻璃"], id: \.self) { tab in
                         Button {
-                            withAnimation(.easeInOut(duration: 0.25)) { showFrameTextInPicker.toggle() }
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            frameTab = tab
                         } label: {
-                            HStack {
-                                Text("边框文字 / 字体 / 拍摄者 / 地点")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundColor(palette.accent)
-                                Spacer()
-                                Image(systemName: showFrameTextInPicker ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(palette.accent)
-                            }
-                            .padding(.vertical, 11)
-                            .contentShape(Rectangle())
+                            Text(tab).font(.system(size: 13.5, weight: .bold))
+                                .foregroundColor(frameTab == tab ? Color.black.opacity(0.88) : Color.white.opacity(0.75))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(Capsule().fill(frameTab == tab ? palette.accent : Color.clear))
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        if showFrameTextInPicker {
-                            FrameTextSettingsView(palette: palette,
-                                                  onChange: { t in camera.frameText = t })
-                                .padding(.bottom, 8)
-                        }
+                    }
+                }
+                .padding(3)
+                .background(Capsule().fill(Color.white.opacity(0.07)))
+                ScrollView(showsIndicators: false) {
+                    Group {
+                        if frameTab == "Logo" { logoTab }
+                        else if frameTab == "参数" { paramsTab }
+                        else { glassTab }
                     }
                     .padding(.bottom, 6)
                 }
-                .frame(maxHeight: 520)
+                .frame(maxHeight: 430)
             }
-            .padding(18)
+            .padding(16)
             .background(RoundedRectangle(cornerRadius: 24).fill(Color(hk: 0x17181C)))
             .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.12), lineWidth: 1))
-            .padding(.horizontal, 22)
+            .padding(.horizontal, 14)
         }
-        .onAppear { buildFramePreviews() }
+        .onAppear { frameTextLocal = FrameTextSettings.load(); buildFramePreviews() }
+    }
+
+    private func saveFrameTextLocal() {
+        frameTextLocal.save()
+        camera.frameText = frameTextLocal
+        buildFramePreviews()
+    }
+
+    private var logoTab: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 9)], spacing: 9) {
+                logoCell("")
+                ForEach(["SONY", "SIGMA", "Apple", "Kodak", "Panasonic", "Insta360",
+                         "DJI", "Leica", "FUJIFILM", "RICOH", "GoPro", "Nikon",
+                         "ZEISS", "OLYMPUS", "Polaroid", "Canon", "ARRI", "HASSELBLAD",
+                         "LUMIX", "AFP"], id: \.self) { name in
+                    logoCell(name)
+                }
+            }
+            HStack(spacing: 10) {
+                Text("大小").font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
+                Slider(value: Binding(get: { frameTextLocal.logoScale },
+                                      set: { frameTextLocal.logoScale = $0 }),
+                       in: 0.7...1.5) { editing in if !editing { saveFrameTextLocal() } }
+                    .tint(palette.accent)
+                Text(String(format: "%.1fx", frameTextLocal.logoScale))
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .foregroundColor(Color.white.opacity(0.75)).frame(width: 38, alignment: .trailing)
+            }
+            .frame(minHeight: 44)
+            Text("Logo 为文字标自绘近似，仅作个人学习使用，请勿商用。")
+                .font(.system(size: 10)).foregroundColor(Color.white.opacity(0.42))
+        }
+    }
+
+    private func logoCell(_ name: String) -> some View {
+        let selected = frameTextLocal.logoChoice == name
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            frameTextLocal.logoChoice = name
+            saveFrameTextLocal()
+        } label: {
+            Text(name.isEmpty ? "默认" : name)
+                .font(.system(size: name.count > 8 ? 12 : 14.5, weight: .heavy,
+                              design: name == "Leica" || name == "Canon" ? .serif : .default))
+                .foregroundColor(selected ? Color.black.opacity(0.88) : logoColor(name))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(RoundedRectangle(cornerRadius: 11)
+                    .fill(selected ? palette.accent : Color.white.opacity(0.06)))
+                .overlay(RoundedRectangle(cornerRadius: 11)
+                    .stroke(selected ? palette.accent : Color.white.opacity(0.12), lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func logoColor(_ name: String) -> Color {
+        switch name {
+        case "Kodak", "Nikon": return Color(hk: 0xFFC72C)
+        case "Panasonic", "DJI", "OLYMPUS": return Color(hk: 0x3E8FE0)
+        case "Leica", "Canon", "RICOH": return Color(hk: 0xE8444E)
+        case "ZEISS": return Color(hk: 0x7FA8E8)
+        case "AFP": return Color(hk: 0x9CC4EE)
+        default: return .white
+        }
+    }
+
+    private func frameSegRow(_ title: String, _ options: [String],
+                             _ get: @escaping () -> String,
+                             _ set: @escaping (String) -> Void) -> some View {
+        HStack(spacing: 10) {
+            Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
+                .frame(width: 52, alignment: .leading)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(options, id: \.self) { opt in
+                        let selected = get() == opt
+                        Button {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            set(opt); saveFrameTextLocal()
+                        } label: {
+                            Text(opt).font(.system(size: 12, weight: selected ? .bold : .regular))
+                                .foregroundColor(selected ? Color.black.opacity(0.88) : Color.white.opacity(0.78))
+                                .padding(.horizontal, 13).frame(minHeight: 44)
+                                .background(Capsule().fill(selected ? palette.accent : Color.white.opacity(0.07)))
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private var paramsTab: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text("文字").font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
+                    .frame(width: 52, alignment: .leading)
+                Toggle("", isOn: Binding(get: { frameTextLocal.showBrandText },
+                                         set: { frameTextLocal.showBrandText = $0; saveFrameTextLocal() }))
+                    .labelsHidden().tint(palette.accent)
+                Spacer()
+                Text("署名").font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
+                Toggle("", isOn: Binding(get: { frameTextLocal.showPhotographer },
+                                         set: { frameTextLocal.showPhotographer = $0; saveFrameTextLocal() }))
+                    .labelsHidden().tint(palette.accent)
+            }
+            .frame(minHeight: 44)
+            frameSegRow("偏好", ["OFF", "参数", "经纬度", "地址", "日期", "滤镜"],
+                        { frameTextLocal.prefChoice }, { frameTextLocal.prefChoice = $0 })
+            frameSegRow("边距", ["窄", "中", "宽"],
+                        { frameTextLocal.marginChoice }, { frameTextLocal.marginChoice = $0 })
+            FrameTextSettingsView(palette: palette,
+                                  onChange: { t in
+                                      var merged = t
+                                      merged.logoChoice = frameTextLocal.logoChoice
+                                      merged.logoScale = frameTextLocal.logoScale
+                                      merged.marginChoice = frameTextLocal.marginChoice
+                                      merged.glassOn = frameTextLocal.glassOn
+                                      merged.glassTone = frameTextLocal.glassTone
+                                      merged.prefChoice = frameTextLocal.prefChoice
+                                      merged.showBrandText = frameTextLocal.showBrandText
+                                      frameTextLocal = merged; merged.save()
+                                      camera.frameText = merged
+                                      buildFramePreviews()
+                                  })
+        }
+    }
+
+    private var glassTab: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text("背景模糊").font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
+                Toggle("", isOn: Binding(get: { frameTextLocal.glassOn },
+                                         set: { frameTextLocal.glassOn = $0; saveFrameTextLocal() }))
+                    .labelsHidden().tint(palette.accent)
+                Spacer()
+            }
+            .frame(minHeight: 44)
+            frameSegRow("色调", ["亮", "中", "暗"],
+                        { frameTextLocal.glassTone }, { frameTextLocal.glassTone = $0 })
+            Text("玻璃：边框底带用照片高斯模糊打底，亮/中/暗调罩色。")
+                .font(.system(size: 10.5)).foregroundColor(Color.white.opacity(0.45))
+        }
     }
 
     /// 边框预览图：用当前预览帧（无则最近照片）按每种边框真实渲染缩略图
