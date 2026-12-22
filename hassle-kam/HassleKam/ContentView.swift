@@ -1919,8 +1919,6 @@ struct ContentView: View {
                         Spacer(minLength: 2)
                         focalRow
                         Spacer(minLength: 2)
-                        capsuleRow
-                        Spacer(minLength: 2)
                         intensityGrainRow
                         Spacer(minLength: 2)
                         paramBar
@@ -2186,8 +2184,6 @@ struct ContentView: View {
                 flipCameraButton
             }
             .frame(maxWidth: .infinity)
-            HStack(spacing: 8) { capsuleButtons }
-                .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 10)
         .padding(.top, 4).padding(.bottom, 0)
@@ -2533,7 +2529,7 @@ struct ContentView: View {
                 showPro = true
             } label: {
                 VStack(spacing: 1) {
-                    Text("调色").font(.system(size: 8)).foregroundColor(palette.dimText)
+                    Text("自定义").font(.system(size: 8)).foregroundColor(palette.dimText)
                     Text("默认")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundColor(palette.bodyText).lineLimit(1)
