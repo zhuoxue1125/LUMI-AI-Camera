@@ -2161,28 +2161,34 @@ struct ContentView: View {
         // 品牌 logo 居中贴在刘海底下，取景紧随其后，顶部不留大片空白。
         // 固定项（若有）排在品牌字下一行。
         VStack(spacing: 0) {
-            // 品牌字与两键同一行（品牌底对齐贴刘海下），省出一行给取景；
-            // 两键再下移一点，底边压在取景画面上沿。
-            ZStack(alignment: .bottom) {
-                HStack(spacing: 6) {
-                    topChip("", systemImage: "chevron.left", large: true) {
-                        level.stop()
-                        withAnimation(.easeInOut(duration: 0.35)) { phase = .picker }
-                    }
-                    Spacer(minLength: 0)
-                    topChip("", systemImage: "slider.horizontal.3", active: showTopPanel, large: true) {
-                        showTopPanel.toggle()
-                    }
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
-                        showPro = true
-                    })
+            // 两键下移、底边压取景上沿；品牌字做成名牌压在取景上沿中央
+            // （带机身顶盖底色，贴刘海底下，不被灵动岛盖住）。
+            HStack(spacing: 6) {
+                topChip("", systemImage: "chevron.left", large: true) {
+                    level.stop()
+                    withAnimation(.easeInOut(duration: 0.35)) { phase = .picker }
                 }
-                .padding(.horizontal, 24)
-                .offset(y: 10)
-                brandEngraving
+                Spacer(minLength: 0)
+                topChip("", systemImage: "slider.horizontal.3", active: showTopPanel, large: true) {
+                    showTopPanel.toggle()
+                }
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                    showPro = true
+                })
             }
-            .padding(.top, 6)
+            .padding(.horizontal, 24)
+            .padding(.top, 10)
+            .offset(y: 14)
             .zIndex(2)
+            brandEngraving
+                .padding(.horizontal, 12).padding(.vertical, 1)
+                .background(Capsule().fill(LinearGradient(
+                    colors: [palette.plateTop, palette.plateBottom],
+                    startPoint: .top, endPoint: .bottom)))
+                .overlay(Capsule().stroke(Color.black.opacity(0.18), lineWidth: 0.8))
+                .padding(.top, 2)
+                .padding(.bottom, -13)
+                .zIndex(2)
             if !topPinned.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
