@@ -1486,7 +1486,7 @@ struct ContentView: View {
             // 加速度计方向：旋转锁定下同样生效，横屏时文字图标手动跟随旋转
             // 自动横屏关闭时界面与取景方向都锁定竖屏（躺床上转来转去不跟随）
             let effective: UIDeviceOrientation = autoLandscape ? o : .portrait
-            withAnimation(.easeInOut(duration: 0.3)) { deviceOrientation = effective }
+            deviceOrientation = effective
             camera.setDeviceOrientation(effective)
         }
         .onChange(of: autoLandscape) { on in
@@ -1868,7 +1868,7 @@ struct ContentView: View {
                        height: abs(controlRotation) == 90 ? geo.size.width : geo.size.height)
                 .rotationEffect(.degrees(controlRotation))
                 .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                .animation(.easeInOut(duration: 0.3), value: controlRotation)
+                .animation(.easeInOut(duration: 0.25), value: controlRotation)
         }
     }
 
@@ -1925,7 +1925,7 @@ struct ContentView: View {
                         Spacer(minLength: 2)
                         shutterDeck
                     }
-                    .frame(width: 368)
+                    .frame(width: 340)
                     .padding(.vertical, 4)
                 }
             } else {
@@ -3328,8 +3328,9 @@ struct ContentView: View {
             let availW = geo.size.width - 8
             let availH = geo.size.height - 4
             let ratio = camera.effectiveRatio
-            let w = min(availW, availH * ratio)
-            let h = w / ratio
+            // 横屏取景填充整列两端铺满（预览 fill 裁切，成片仍按画幅）
+            let w = isLandscapeUI ? availW : min(availW, availH * ratio)
+            let h = isLandscapeUI ? availH : w / ratio
             ZStack {
                 // 取景框：品牌色细边 + 预览
                 ZStack {
