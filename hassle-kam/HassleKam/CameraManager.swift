@@ -176,6 +176,42 @@ final class CameraManager: NSObject, ObservableObject {
     private let movieOutput = AVCaptureMovieFileOutput()
     private let videoOutput = AVCaptureVideoDataOutput()
     nonisolated(unsafe) private var device: AVCaptureDevice?
+    /// Apple 官方旋转协调器（iOS 17+）：按重力给出地平线水平角，
+    /// 预览/成片连接角以它为准，不再手写方向映射猜符号。
+    /// 本 App 预览是 videoOutput 帧自绘（无 previewLayer），故传 nil，
+    /// 用 videoRotationAngleForHorizonLevelCapture 管全部输出连接。
+    private var rotationCoordinator: AnyObject?
+    private var rotationObservation: NSKeyValueObservation?
+    private var coordinatorCaptureAngle: CGFloat?
+    /// 自动横屏关闭时锁定竖屏角（躺床上不跟随）
+    private var rotationLocked = false
+    func setRotationLocked(_ locked: Bool) {
+        rotationLocked = locked
+        let pos = position
+        sessionQueue.async { [weak self] in self?.applyConnectionSettings(position: pos) }
+    }
+    /// 换镜头设备时重建协调器（官方要求：一协调器绑一设备）
+    private func rebuildRotationCoordinator(for dev: AVCaptureDevice) {
+        guard #available(iOS 17.0, *) else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.rotationObservation?.invalidate()
+            let coordinator = AVCaptureDevice.RotationCoordinator(device: dev, previewLayer: nil)
+            self.rotationCoordinator = coordinator
+            // 先读当前值再观察（官方要点：KVO 只报后续变化）
+            self.coordinatorCaptureAngle = coordinator.videoRotationAngleForHorizonLevelCapture
+            let pos = self.position
+            self.sessionQueue.async { [weak self] in self?.applyConnectionSettings(position: pos) }
+            self.rotationObservation = coordinator.observe(
+                \.videoRotationAngleForHorizonLevelCapture, options: .new
+            ) { [weak self] _, change in
+                guard let self, let angle = change.newValue else { return }
+                self.coordinatorCaptureAngle = angle
+                let pos = self.position
+                self.sessionQueue.async { [weak self] in self?.applyConnectionSettings(position: pos) }
+            }
+        }
+    }
     private var currentType: AVCaptureDevice.DeviceType = .builtInWideAngleCamera
     private var position: AVCaptureDevice.Position = .back
     private var configured = false
@@ -344,6 +380,7 @@ final class CameraManager: NSObject, ObservableObject {
         for old in session.inputs { session.removeInput(old) }
         if session.canAddInput(input) { session.addInput(input) }
         device = dev
+        rebuildRotationCoordinator(for: dev)
         if pos == .back { currentType = dev.deviceType }
     }
 
@@ -387,33 +424,30 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     private func applyConnectionSettings(position pos: AVCaptureDevice.Position) {
-        // 前摄：v1.3.1 镜像角（竖屏 270°）真机仍差 90°，用户反馈
-        // 「再向左翻转 90 度才是正的」→ 前摄旋转角在镜像基础上再减 90°
-        // （向左 = 逆时针，videoRotationAngle 为顺时针故减）。预览帧另在
-        // captureOutput 对前摄做显式 CI 向左旋转兜底（见下），照片/视频走此角。
-        let baseAngle = connectionRotationAngle
+        // 连接角：iOS 17+ 用 RotationCoordinator 的地平线水平角（官方推荐，
+        // 前/后摄传感器方向差异由系统算，不再手写镜像角）；锁定竖屏时
+        // 用竖屏角；iOS 16 回退方向映射表（后摄 portrait90/landscapeLeft0/
+        // landscapeRight180/upsideDown270，前摄镜像取 360-角）。
+        let angle: CGFloat
+        if rotationLocked {
+            angle = pos == .front ? 270 : 90
+        } else if let coordinatorCaptureAngle {
+            angle = coordinatorCaptureAngle
+        } else if pos == .front {
+            angle = (360 - connectionRotationAngle).truncatingRemainder(dividingBy: 360)
+        } else {
+            angle = connectionRotationAngle
+        }
         for output in [videoOutput, movieOutput, photoOutput] as [AVCaptureOutput] {
-            // 预览(videoOutput)保持镜像角，另在 captureOutput 显式 CI 向左
-            // 转 90°；照片/视频连接角直接减 90°。两者净效果一致、不叠加。
-            let angle: CGFloat
-            if pos == .front {
-                // 成片倒置修复：前摄照片/视频用标准镜像角（竖屏 270°），
-                // 不再额外减 90°（此前成片方向错误）。预览仍靠 CI 旋转兜底。
-                angle = (360 - baseAngle).truncatingRemainder(dividingBy: 360)
-            } else {
-                angle = baseAngle
-            }
             guard let conn = output.connection(with: .video) else { continue }
             if #available(iOS 17.0, *) {
                 if conn.isVideoRotationAngleSupported(angle) { conn.videoRotationAngle = angle }
-            } else {
-                if conn.isVideoOrientationSupported {
-                    switch angle {
-                    case 0: conn.videoOrientation = .landscapeRight
-                    case 180: conn.videoOrientation = .landscapeLeft
-                    case 270: conn.videoOrientation = .portraitUpsideDown
-                    default: conn.videoOrientation = .portrait
-                    }
+            } else if conn.isVideoOrientationSupported {
+                switch angle {
+                case 0: conn.videoOrientation = .landscapeRight
+                case 180: conn.videoOrientation = .landscapeLeft
+                case 270: conn.videoOrientation = .portraitUpsideDown
+                default: conn.videoOrientation = .portrait
                 }
             }
             if conn.isVideoMirroringSupported {
@@ -1659,7 +1693,6 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         if accumulating {
             var rawFrame = CIImage(cvPixelBuffer: pb)
             let ncfg = currentPreviewConfig()
-            if ncfg.isFront && ncfg.isPortrait { rawFrame = rawFrame.oriented(.left) }
             var frame = ImagePipeline.crop(rawFrame, ratio: ratio)
             if frame.extent.width > 1280 {
                 let s = 1280 / frame.extent.width
@@ -1710,9 +1743,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             let scale = previewCap / rawLong
             raw = raw.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        // 前摄预览向左转 90°（逆时针）：连接角在部分输出上不生效，
-        // 显式 CI 旋转保证取景方向与用户反馈一致，裁切前旋转保画幅。
-        if cfg.isFront && cfg.isPortrait { raw = raw.oriented(.left) }
+        // 前摄帧方向由 RotationCoordinator 连接角保证，不再 CI 兜底旋转
         var img = ImagePipeline.crop(raw, ratio: cfg.ratio)
         img = ImagePipeline.applyPreview(img, preset: cfg.preset, lut: cfg.lut,
                                          intensity: cfg.intensity, postAdjust: cfg.postAdjust)

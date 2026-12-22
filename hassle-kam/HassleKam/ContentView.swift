@@ -1461,6 +1461,7 @@ struct ContentView: View {
             motionOrientation.start()
             deviceOrientation = autoLandscape ? motionOrientation.orientation : .portrait
             camera.setDeviceOrientation(deviceOrientation)
+            camera.setRotationLocked(!autoLandscape)
             loadCustomPresets()
             loadStoredLUTs()
             applyStoredConfig()
@@ -1480,6 +1481,7 @@ struct ContentView: View {
             let effective: UIDeviceOrientation = on ? motionOrientation.orientation : .portrait
             withAnimation(.easeInOut(duration: 0.3)) { deviceOrientation = effective }
             camera.setDeviceOrientation(effective)
+            camera.setRotationLocked(!on)
             // 界面方向也同步：关时只允许竖屏，开时恢复横竖屏
             if #available(iOS 16.0, *) {
                 let scene = UIApplication.shared.connectedScenes
@@ -3313,14 +3315,14 @@ struct ContentView: View {
         ZStack {
             Color(hk: 0x0A0B0C)
             if let img = camera.previewImage {
-                // 整套 UI 手动旋转时预览反向抵消，画面保持正向（连接旋转已校正）
+                // 预览随整套 UI 一起转：连接角（RotationCoordinator）已把
+                // 帧摆正到当前内容方向（横屏横幅/竖屏竖幅），再反向抵消
+                // 反而让景物 sideways。景物不动靠连接角，不靠 UI 抵消。
                 Image(uiImage: img)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: abs(controlRotation) == 90 ? h : w,
-                           height: abs(controlRotation) == 90 ? w : h)
+                    .frame(width: w, height: h)
                     .clipped()
-                    .rotationEffect(.degrees(-controlRotation))
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "camera.fill")
