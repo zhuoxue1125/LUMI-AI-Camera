@@ -2726,7 +2726,7 @@ struct ContentView: View {
     // MARK: - 边框选择弹窗（设置里入口）
 
     private var framePickerOverlay: some View {
-        // 水印边框面板：顶部样式横滑缩略图 + Logo/参数/玻璃三页签
+        // 水印边框面板：顶部样式横滑缩略图 + Logo/参数两页签
         ZStack {
             Color.black.opacity(0.62).ignoresSafeArea()
                 .onTapGesture { showFramePicker = false }
@@ -2781,7 +2781,7 @@ struct ContentView: View {
                 }
                 // 三页签
                 HStack(spacing: 0) {
-                    ForEach(["Logo", "参数", "玻璃"], id: \.self) { tab in
+                    ForEach(["Logo", "参数"], id: \.self) { tab in
                         Button {
                             UISelectionFeedbackGenerator().selectionChanged()
                             frameTab = tab
@@ -2799,9 +2799,8 @@ struct ContentView: View {
                 .background(Capsule().fill(Color.white.opacity(0.07)))
                 ScrollView(showsIndicators: false) {
                     Group {
-                        if frameTab == "Logo" { logoTab }
-                        else if frameTab == "参数" { paramsTab }
-                        else { glassTab }
+                        if frameTab == "参数" { paramsTab }
+                        else { logoTab }
                     }
                     .padding(.bottom, 6)
                 }
