@@ -1364,6 +1364,19 @@ struct TopItemDropDelegate: DropDelegate {
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 }
 
+/// sheet 背景色（presentationBackground 需 iOS 16.4+，低版本靠内容底色铺满）
+struct SheetBackground: ViewModifier {
+    let color: Color
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 16.4, *) {
+            content.presentationBackground(color)
+        } else {
+            content
+        }
+    }
+}
+
 struct ContentView: View {
     @StateObject private var camera = CameraManager()
     // 水平仪 30Hz 发布：只让水平仪小视图观察，父视图用 @State 存引用不订阅，
@@ -4114,7 +4127,7 @@ struct ContentView: View {
         }
         .presentationDetents([.medium, .large])
         // 面板底色铺满：sheet 默认白底不再从右边/圆角处露白边
-        .presentationBackground(palette.bodyBottom)
+        .modifier(SheetBackground(color: palette.bodyBottom))
     }
 
     private var gallerySheet: some View {
