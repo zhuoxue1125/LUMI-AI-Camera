@@ -17,6 +17,7 @@ struct HKPreviewConfig {
     var zebra = false
     var isFront = false
     var isPortrait = true
+    var lowPower = false
 }
 
 @MainActor
@@ -107,13 +108,14 @@ final class CameraManager: NSObject, ObservableObject {
             let d = LocationDelegate { [weak self] loc in self?.handleLocation(loc) }
             locationDelegate = d
             locationManager.delegate = d
-            locationManager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+            locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+            locationManager.distanceFilter = 50
         }
         if effectiveLocationEnabled {
             locationManager.requestWhenInUseAuthorization()
-            locationManager.startUpdatingLocation()
+            locationManager.startMonitoringSignificantLocationChanges()
         } else {
-            locationManager.stopUpdatingLocation()
+            locationManager.stopMonitoringSignificantLocationChanges()
         }
     }
     private func handleLocation(_ loc: CLLocation) {
@@ -148,6 +150,22 @@ final class CameraManager: NSObject, ObservableObject {
     func ratio(for aspect: AspectMode) -> CGFloat {
         let r = aspect.ratio
         return (isLandscape && r < 1) ? 1 / r : r
+    }
+
+    /// 后台/锁屏停 session 省电，回前台恢复
+    func suspendSession() {
+        sessionQueue.async { [weak self] in
+            guard let self, self.session.isRunning else { return }
+            self.session.stopRunning()
+        }
+        locationManager.stopMonitoringSignificantLocationChanges()
+    }
+    func resumeSession() {
+        updateLocationTracking()
+        sessionQueue.async { [weak self] in
+            guard let self, self.configured, !self.session.isRunning else { return }
+            self.session.startRunning()
+        }
     }
 
     // MARK: 内部
@@ -199,7 +217,8 @@ final class CameraManager: NSObject, ObservableObject {
         let cfg = HKPreviewConfig(preset: preset, lut: lut, intensity: lutIntensity,
                                 postAdjust: postAdjustLUT, ratio: effectiveRatio,
                                 peaking: showPeaking, zebra: showZebra, isFront: isFront,
-                                isPortrait: !deviceOrientation.isLandscape)
+                                isPortrait: !deviceOrientation.isLandscape,
+                                lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         previewConfigLock.lock(); previewConfig = cfg; previewConfigLock.unlock()
     }
     nonisolated func currentPreviewConfig() -> HKPreviewConfig {
@@ -1627,7 +1646,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
                                    didOutput sampleBuffer: CMSampleBuffer,
                                    from connection: AVCaptureConnection) {
         let now = CACurrentMediaTime()
-        guard now - lastFrameTime > 1.0 / 30.0 else { return }
+        guard now - lastFrameTime > (currentPreviewConfig().lowPower ? 1.0 / 15.0 : 1.0 / 30.0) else { return }
         lastFrameTime = now
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
@@ -1686,8 +1705,9 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         // 先降采样再旋转/裁切/滤镜：前摄 .photo 帧可达 12MP，
         // 全尺寸进滤镜链是卡顿主因；预览长边 720 足够取景
         let rawLong = max(raw.extent.width, raw.extent.height)
-        if rawLong > 720 {
-            let scale = 720 / rawLong
+        let previewCap: CGFloat = cfg.lowPower ? 540 : 720
+        if rawLong > previewCap {
+            let scale = previewCap / rawLong
             raw = raw.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
         // 前摄预览向左转 90°（逆时针）：连接角在部分输出上不生效，

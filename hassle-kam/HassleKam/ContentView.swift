@@ -724,7 +724,7 @@ final class MotionOrientationMonitor: ObservableObject {
     private let motion = CMMotionManager()
     func start() {
         guard motion.isAccelerometerAvailable, !motion.isAccelerometerActive else { return }
-        motion.accelerometerUpdateInterval = 1.0 / 12.0
+        motion.accelerometerUpdateInterval = 1.0 / 6.0
         motion.startAccelerometerUpdates(to: .main) { [weak self] data, _ in
             guard let self, let a = data?.acceleration else { return }
             // 平放时保持上一方向；阈值+迟滞防抖
@@ -1336,6 +1336,7 @@ struct ContentView: View {
     @State private var manualFocusValue = 0.5
     @State private var showManualParams = false
     @State private var deviceOrientation: UIDeviceOrientation = .portrait
+    @Environment(\.scenePhase) private var scenePhase
     @State private var interfaceIsLandscape = false
     /// 横屏布局：设备横握或界面已横屏都走左取景右控制列
     private var isLandscapeUI: Bool { autoLandscape && (deviceOrientation.isLandscape || interfaceIsLandscape) }
@@ -1491,6 +1492,10 @@ struct ContentView: View {
             developMode = xcamMode
             developProgress = 0
             withAnimation(.easeOut(duration: 0.25)) { showDevelop = true }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { camera.resumeSession(); if showLevel { level.start() } }
+            else { camera.suspendSession(); level.stop() }
         }
         .onChange(of: showLevel) { on in
             if on && phase == .camera { level.start() } else { level.stop() }
