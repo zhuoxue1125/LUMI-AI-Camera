@@ -732,9 +732,19 @@ final class LevelManager: ObservableObject {
         motion.deviceMotionUpdateInterval = 1.0 / 30.0
         motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
             guard let self, let data else { return }
-            // Portrait: roll about the device's long axis -> horizon tilt.
-            self.rollDegrees = data.attitude.roll * 180 / .pi
-            self.pitchDegrees = data.attitude.pitch * 180 / .pi
+            // 水平仪倾角必须用重力向量算：attitude.roll 是绕机身长轴的
+            // 欧拉角（屏幕左右边前后倾），不是取景画面里的地平线倾斜，
+            // 竖握时还会串入俯仰，读数明显不对（实机 -60°）。
+            // a=机身相对竖直的转角（0 竖屏 / ±90 横屏 / 180 倒置），
+            // 再折到最近的 90° 整数倍，得到当前朝向下地平线偏差，
+            // 竖屏横屏同一公式，不再靠 isLandscape 猜符号。
+            let g = data.gravity
+            let a = atan2(g.x, -g.y) * 180 / .pi
+            self.rollDegrees = a - (a / 90).rounded() * 90
+            // 俯仰：光轴相对水平面的仰角（平放屏幕朝上 +90，竖握 0，
+            // 屏幕朝下平放 -90），供水平仪线上下偏移。
+            let horiz = (g.x * g.x + g.y * g.y).squareRoot()
+            self.pitchDegrees = atan2(-g.z, horiz) * 180 / .pi
         }
     }
     func stop() { motion.stopDeviceMotionUpdates() }
@@ -788,9 +798,12 @@ struct LevelOverlayView: View {
     @ObservedObject var level: LevelManager
     let isLandscape: Bool
     var body: some View {
-        let rawRoll = level.rollDegrees
-        let roll = isLandscape ? (rawRoll > 0 ? rawRoll - 90 : rawRoll + 90) : rawRoll
-        let aligned = abs(roll) < 1.0
+        // rollDegrees 已是相对当前朝向的地平线偏差（见 LevelManager），
+        // 横竖屏通用；俯仰把水平线上下推（仰拍线下移、俯拍线上移，
+        // 同姿态仪），钳制 ±26pt 防冲出取景。
+        let roll = level.rollDegrees
+        let pitchOffset = CGFloat(max(-26, min(26, level.pitchDegrees * 0.55)))
+        let aligned = abs(roll) < 1.0 && abs(level.pitchDegrees) < 2.0
         let lineColor = aligned ? Color(hk: 0x7ED957) : Color(hk: 0xFFD23F)
         VStack(spacing: 6) {
             ZStack {
@@ -799,6 +812,7 @@ struct LevelOverlayView: View {
                     Capsule().fill(lineColor).frame(width: 44, height: 2.4)
                 }
                 .rotationEffect(.degrees(-roll))
+                .offset(y: pitchOffset)
                 .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
                 VStack(spacing: 3) {
                     Capsule().fill(Color.white.opacity(0.9)).frame(width: 2, height: 7)
@@ -1364,13 +1378,17 @@ struct TopItemDropDelegate: DropDelegate {
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 }
 
-/// sheet 背景色（presentationBackground 需 iOS 16.4+，低版本靠内容底色铺满）
+/// sheet 背景（presentationBackground 需 iOS 16.4+，低版本靠内容底色铺满）。
+/// 必须与内容同为 bodyTop→bodyBottom 渐变：此前纯色 bodyBottom，
+/// 内容渐变没铺到的右边露出一条异色竖条（双层边框观感）。
 struct SheetBackground: ViewModifier {
-    let color: Color
+    let palette: HKPalette
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 16.4, *) {
-            content.presentationBackground(color)
+            content.presentationBackground(LinearGradient(
+                colors: [palette.bodyTop, palette.bodyBottom],
+                startPoint: .top, endPoint: .bottom))
         } else {
             content
         }
@@ -2180,14 +2198,11 @@ struct ContentView: View {
             .padding(.top, 10)
             .offset(y: 14)
             .zIndex(2)
+            // 品牌字直接刻在机身上，不再带胶囊名牌背景，
+            // 也不再负边距压进取景画面。
             brandEngraving
-                .padding(.horizontal, 12).padding(.vertical, 1)
-                .background(Capsule().fill(LinearGradient(
-                    colors: [palette.plateTop, palette.plateBottom],
-                    startPoint: .top, endPoint: .bottom)))
-                .overlay(Capsule().stroke(Color.black.opacity(0.18), lineWidth: 0.8))
                 .padding(.top, 2)
-                .padding(.bottom, -13)
+                .padding(.bottom, 4)
                 .zIndex(2)
             if !topPinned.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -2296,7 +2311,7 @@ struct ContentView: View {
                           ? .system(size: 15, weight: .semibold, design: .serif)
                           : .system(size: 15, weight: .heavy))
                     .tracking(xcamMode == .leica ? 4 : 2)
-                    .foregroundColor(palette.plateText)
+                    .foregroundColor(palette.bodyText)
                     .lineLimit(1)
             }
             .padding(.vertical, 2)
@@ -2874,16 +2889,16 @@ struct ContentView: View {
                                 VStack(spacing: 4) {
                                     if let img = framePreviews[f] {
                                         Image(uiImage: img).resizable().scaledToFit()
-                                            .frame(width: 104, height: 88)
+                                            .frame(width: 134, height: 114)
                                             .clipShape(RoundedRectangle(cornerRadius: 6))
                                     } else {
                                         RoundedRectangle(cornerRadius: 6)
                                             .fill(Color.white.opacity(0.08))
-                                            .frame(width: 104, height: 88)
+                                            .frame(width: 134, height: 114)
                                     }
                                     Text(f.name).font(.system(size: 11, weight: selected ? .bold : .regular))
                                         .foregroundColor(selected ? palette.accent : Color.white.opacity(0.65))
-                                        .lineLimit(1).frame(width: 110)
+                                        .lineLimit(1).frame(width: 138)
                                 }
                                 .padding(5)
                                 .background(RoundedRectangle(cornerRadius: 10)
@@ -2923,7 +2938,7 @@ struct ContentView: View {
                     }
                     .padding(.bottom, 6)
                 }
-                .frame(maxHeight: 430)
+                .frame(maxHeight: 350)
             }
             .padding(16)
             .background(RoundedRectangle(cornerRadius: 24).fill(Color(hk: 0x17181C)))
@@ -2941,7 +2956,7 @@ struct ContentView: View {
 
     private var logoTab: some View {
         VStack(alignment: .leading, spacing: 10) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 9)], spacing: 9) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 7)], spacing: 7) {
                 logoCell("")
                 ForEach(["SONY", "SIGMA", "Apple", "Kodak", "Panasonic", "Insta360",
                          "DJI", "Leica", "FUJIFILM", "RICOH", "GoPro", "Nikon",
@@ -2974,11 +2989,11 @@ struct ContentView: View {
             saveFrameTextLocal()
         } label: {
             Text(name.isEmpty ? "默认" : name)
-                .font(Font(FrameTextSettings.logoUIFont(name, size: name.count > 8 ? 12.5 : 15)))
-                .tracking(FrameTextSettings.logoKern(name, size: 15))
+                .font(Font(FrameTextSettings.logoUIFont(name, size: name.count > 8 ? 10.5 : 12.5)))
+                .tracking(FrameTextSettings.logoKern(name, size: 12.5))
                 .foregroundColor(selected ? Color.black.opacity(0.88) : logoColor(name))
                 .lineLimit(1).minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity, minHeight: 48)
+                .frame(maxWidth: .infinity, minHeight: 38)
                 .background(RoundedRectangle(cornerRadius: 11)
                     .fill(selected ? palette.accent : Color.white.opacity(0.06)))
                 .overlay(RoundedRectangle(cornerRadius: 11)
@@ -3082,7 +3097,7 @@ struct ContentView: View {
     /// 边框预览图：用当前预览帧（无则最近照片）按每种边框真实渲染缩略图
     private func buildFramePreviews() {
         guard let src = camera.previewImage ?? camera.lastThumbnail else { return }
-        let targetW: CGFloat = 260
+        let targetW: CGFloat = 380
         let scale = targetW / max(src.size.width, 1)
         let smallSize = CGSize(width: targetW, height: src.size.height * scale)
         let small = UIGraphicsImageRenderer(size: smallSize).image { _ in
@@ -4116,6 +4131,7 @@ struct ContentView: View {
                           shutterSoundOn: $shutterSoundOn, shutterStyle: $shutterStyle,
                           autoLandscape: $autoLandscape, voiceShutter: $voiceShutterOn,
                           saveOriginal: $saveOriginal, locationOff: $locationOff,
+                          showLevel: $showLevel,
                           importedLUTCount: luts.count,
                           onImportLUT: { importingLUT = true },
                           onLocationOffChange: { camera.updateLocationTracking() },
@@ -4131,9 +4147,13 @@ struct ContentView: View {
             .position(x: geo.size.width / 2, y: geo.size.height / 2)
             .animation(.easeInOut(duration: 0.3), value: controlRotation)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(LinearGradient(colors: [palette.bodyTop, palette.bodyBottom],
+                                   startPoint: .top, endPoint: .bottom)
+            .ignoresSafeArea())
         .presentationDetents([.medium, .large])
         // 面板底色铺满：sheet 默认白底不再从右边/圆角处露白边
-        .modifier(SheetBackground(color: palette.bodyBottom))
+        .modifier(SheetBackground(palette: palette))
     }
 
     private var gallerySheet: some View {
@@ -4312,6 +4332,7 @@ struct SettingsSheet: View {
     @Binding var voiceShutter: Bool
     @Binding var saveOriginal: Bool
     @Binding var locationOff: Bool
+    @Binding var showLevel: Bool
     @AppStorage("xcam.livePhoto") private var livePhotoOn = false
     var importedLUTCount: Int = 0
     var onImportLUT: () -> Void = {}
@@ -4384,8 +4405,12 @@ struct SettingsSheet: View {
 
     var body: some View {
         ZStack {
-            palette.bodyBottom.ignoresSafeArea()
-            LeatherView(palette: palette, mode: mode, plate: false).ignoresSafeArea()
+            LinearGradient(colors: [palette.bodyTop, palette.bodyBottom],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+            LeatherView(palette: palette, mode: mode, plate: false)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -4476,6 +4501,9 @@ struct SettingsSheet: View {
                             .buttonStyle(.plain)
                         }
                     }
+                    EngravedToggle(title: "水平仪", isOn: $showLevel, palette: palette)
+                    Text("取景画面中央的地平线水平仪；关闭后不再显示（拍摄选项与专业面板里也可开关，三处同步）。")
+                        .font(.system(size: 11)).foregroundColor(palette.dimText)
                     EngravedToggle(title: "自动横屏", isOn: $autoLandscape, palette: palette)
                     Text("开启时横握手机界面文字图标跟随旋转；关闭后锁定竖屏，躺床上玩不会转来转去。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
@@ -4544,10 +4572,11 @@ struct SettingsSheet: View {
                         HStack {
                             EngravedLabel(text: "ZCAM", size: 12, color: palette.bodyText, tracking: 3)
                             Spacer()
-                            Text("1.4.9").font(.system(size: 13, weight: .bold, design: .monospaced))
+                            Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+                                .font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundColor(palette.accent)
                         }
-                        Text("zcam v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")（\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "")）：取景流畅度优化、编辑器边框预览与裁切框、暗房去掉放大机。每品牌独立机身皮肤（按钮位置全品牌固定）、旋转时景物不动控件跟手、菜单页背景随滚动、暗房导入居中弹窗与保存按钮、焦段刻度对准。每品牌独立机身皮肤（按钮位置全品牌固定）、旋转时景物不动控件跟手、菜单页背景随滚动、暗房导入居中弹窗与保存按钮、焦段刻度对准。品牌相机图标（哈苏/柯达/法新社/徕卡/富士/理光/松下）、边框移入设置、左下改为冲洗暗房、滤镜分类与柯达精简、暗房红灯 UI 与显影动画、胶片增至 37 款/相纸 9 款（功能参照 SpektraLens/Kromar，GPL-3.0，参数独立近似）、成品灰蒙蒙修复、观片台可删除。柯达 / 徕卡 / 哈苏 / 法新社 / 富士 / 理光 / 松下七机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
+                        Text("zcam v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")（\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "")）：设置面板右边异色竖条修复、边框预览放大 Logo 区调小、顶部品牌字去名牌背景、水平仪改重力倾角并可在设置关闭、前摄旋转角修复。取景流畅度优化、编辑器边框预览与裁切框、暗房去掉放大机。每品牌独立机身皮肤（按钮位置全品牌固定）、旋转时景物不动控件跟手、菜单页背景随滚动、暗房导入居中弹窗与保存按钮、焦段刻度对准。每品牌独立机身皮肤（按钮位置全品牌固定）、旋转时景物不动控件跟手、菜单页背景随滚动、暗房导入居中弹窗与保存按钮、焦段刻度对准。品牌相机图标（哈苏/柯达/法新社/徕卡/富士/理光/松下）、边框移入设置、左下改为冲洗暗房、滤镜分类与柯达精简、暗房红灯 UI 与显影动画、胶片增至 37 款/相纸 9 款（功能参照 SpektraLens/Kromar，GPL-3.0，参数独立近似）、成品灰蒙蒙修复、观片台可删除。柯达 / 徕卡 / 哈苏 / 法新社 / 富士 / 理光 / 松下七机身皮肤，UI 对照安卓实机，各自独立预设（LUT、画幅、边框、曝光补偿、颗粒、快门声）。Clean-room 原创实现：界面、机身、边框与图标均为代码自绘，品牌字样仅为文字致敬，不使用商标 logo 图。滤镜与 LUT 在本机处理，照片只存入你的相册。")
                             .font(.system(size: 12.5)).foregroundColor(palette.dimText)
                             .lineSpacing(3)
                     }
@@ -4559,7 +4588,9 @@ struct SettingsSheet: View {
                 .padding(.horizontal, 20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
 

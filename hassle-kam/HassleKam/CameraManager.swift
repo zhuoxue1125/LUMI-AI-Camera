@@ -203,7 +203,7 @@ final class CameraManager: NSObject, ObservableObject {
     private func rebuildRotationCoordinator(for dev: AVCaptureDevice) {
         guard #available(iOS 17.0, *) else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.device === dev else { return }
             self.rotationObservation?.invalidate()
             let coordinator = AVCaptureDevice.RotationCoordinator(device: dev, previewLayer: nil)
             self.rotationCoordinator = coordinator
@@ -213,8 +213,9 @@ final class CameraManager: NSObject, ObservableObject {
             self.sessionQueue.async { [weak self] in self?.applyConnectionSettings(position: pos) }
             self.rotationObservation = coordinator.observe(
                 \.videoRotationAngleForHorizonLevelCapture, options: .new
-            ) { [weak self] _, change in
-                guard let self, let angle = change.newValue else { return }
+            ) { [weak self, weak coordinator] _, change in
+                guard let self, let angle = change.newValue,
+                      self.rotationCoordinator === coordinator else { return }
                 self.coordinatorCaptureAngle = angle
                 let pos = self.position
                 self.sessionQueue.async { [weak self] in self?.applyConnectionSettings(position: pos) }
@@ -389,6 +390,13 @@ final class CameraManager: NSObject, ObservableObject {
         for old in session.inputs { session.removeInput(old) }
         if session.canAddInput(input) { session.addInput(input) }
         device = dev
+        // 切镜头先作废旧协调器与旧角：否则切前摄瞬间 applyConnectionSettings
+        // 拿后摄的角（90°）套前摄，画面歪/倒，直到异步重建才纠正；
+        // 旧协调器 KVO 也可能在新角之后迟到覆盖。清掉后先走方向映射兜底。
+        rotationObservation?.invalidate()
+        rotationObservation = nil
+        rotationCoordinator = nil
+        coordinatorCaptureAngle = nil
         rebuildRotationCoordinator(for: dev)
         if pos == .back { currentType = dev.deviceType }
     }
@@ -435,15 +443,17 @@ final class CameraManager: NSObject, ObservableObject {
     private func applyConnectionSettings(position pos: AVCaptureDevice.Position) {
         // 连接角：iOS 17+ 用 RotationCoordinator 的地平线水平角（官方推荐，
         // 前/后摄传感器方向差异由系统算，不再手写镜像角）；锁定竖屏时
-        // 用竖屏角；iOS 16 回退方向映射表（后摄 portrait90/landscapeLeft0/
-        // landscapeRight180/upsideDown270，前摄镜像取 360-角）。
+        // 用竖屏角 90（前后同角）；iOS 16 回退方向映射表（portrait90/
+        // landscapeLeft0/landscapeRight180/upsideDown270，前后同角）。
+        // 连接角语义是「目标朝向」不是传感器原始旋转：90°=竖屏，
+        // 前后摄同角（旧 videoOrientation 的 .portrait 亦前后同值）。
+        // 此前锁定竖屏时前摄写死 270°，关自动横屏后前摄画面倒置；
+        // 开自动横屏走协调器角所以正常。兜底映射同样前后同角。
         let angle: CGFloat
         if rotationLocked {
-            angle = pos == .front ? 270 : 90
+            angle = 90
         } else if let coordinatorCaptureAngle {
             angle = coordinatorCaptureAngle
-        } else if pos == .front {
-            angle = (360 - connectionRotationAngle).truncatingRemainder(dividingBy: 360)
         } else {
             angle = connectionRotationAngle
         }
