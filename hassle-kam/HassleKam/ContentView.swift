@@ -1366,6 +1366,19 @@ struct ContentView: View {
     @State private var interfaceIsLandscape = false
     /// 横屏布局：设备横握或界面已横屏都走左取景右控制列
     private var isLandscapeUI: Bool { autoLandscape && (deviceOrientation.isLandscape || interfaceIsLandscape) }
+    /// 是否在拍摄界面：进机身选择/设置/暗房/相册时停 session，绿灯熄灭
+    private var cameraSurfaceActive: Bool {
+        phase == .camera && !showSettings && !showDarkroom && !showGallery
+    }
+    private func syncCameraSession() {
+        if cameraSurfaceActive {
+            camera.resumeSession()
+            if showLevel { level.start() }
+        } else {
+            camera.suspendSession()
+            level.stop()
+        }
+    }
     /// 界面未随握持旋转（方向锁定等）时，整套取景 UI 手动旋转的角度；
     /// 界面已横屏时为 0，避免双重旋转。landscapeLeft（机顶朝左）顺时针 90°。
     private var controlRotation: Double {
@@ -1523,9 +1536,13 @@ struct ContentView: View {
             withAnimation(.easeOut(duration: 0.25)) { showDevelop = true }
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { camera.resumeSession(); if showLevel { level.start() } }
+            if phase == .active { syncCameraSession() }
             else { camera.suspendSession(); level.stop() }
         }
+        .onChange(of: phase) { _ in syncCameraSession() }
+        .onChange(of: showSettings) { _ in syncCameraSession() }
+        .onChange(of: showDarkroom) { _ in syncCameraSession() }
+        .onChange(of: showGallery) { _ in syncCameraSession() }
         .onChange(of: showLevel) { on in
             if on && phase == .camera { level.start() } else { level.stop() }
         }
