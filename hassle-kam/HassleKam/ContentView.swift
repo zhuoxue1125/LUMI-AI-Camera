@@ -335,7 +335,7 @@ struct LeatherView: View {
                                 .shadow(color: .black.opacity(0.35), radius: 1.5, y: 1)
                         }
                     }
-                    .frame(height: UIScreen.main.bounds.width > UIScreen.main.bounds.height ? 104 : 174)
+                    .frame(height: UIScreen.main.bounds.width > UIScreen.main.bounds.height ? 150 : 174)
                     Rectangle().fill(stripe).frame(height: mode == .kodak ? 5 : 2.5)
                     Spacer()
                 }
@@ -2277,10 +2277,11 @@ struct ContentView: View {
                             .lineLimit(1).fixedSize()
                             .foregroundColor(selectedFocal == focal ? palette.accent
                                                                     : palette.bodyText.opacity(0.88))
-                            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                            .padding(.horizontal, 8).padding(.vertical, 4)
                             .overlay(Capsule().stroke(selectedFocal == focal ? palette.accent
                                                                              : Color.clear,
-                                                      lineWidth: 1.6))
+                                                      lineWidth: 1.5))
+                            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
