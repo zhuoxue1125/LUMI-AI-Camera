@@ -17,6 +17,8 @@ struct HKPreviewConfig {
     var zebra = false
     var isFront = false
     var isPortrait = true
+    /// UIDeviceOrientation rawValue，随帧走（切方向瞬间旧帧不套新角）
+    var orientationRaw: Int = 1
     var lowPower = false
 }
 
@@ -193,7 +195,8 @@ final class CameraManager: NSObject, ObservableObject {
     private var rotationObservation: NSKeyValueObservation?
     private var coordinatorCaptureAngle: CGFloat?
     /// 自动横屏关闭时锁定竖屏角（躺床上不跟随）
-    private var rotationLocked = false
+    nonisolated(unsafe) private var rotationLocked = false
+    nonisolated func rotationLockedSnapshot() -> Bool { rotationLocked }
     func setRotationLocked(_ locked: Bool) {
         rotationLocked = locked
         let pos = position
@@ -264,6 +267,7 @@ final class CameraManager: NSObject, ObservableObject {
                                 postAdjust: postAdjustLUT, ratio: effectiveRatio,
                                 peaking: showPeaking, zebra: showZebra, isFront: isFront,
                                 isPortrait: !deviceOrientation.isLandscape,
+                                orientationRaw: deviceOrientation.rawValue,
                                 lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         previewConfigLock.lock(); previewConfig = cfg; previewConfigLock.unlock()
     }
@@ -456,7 +460,12 @@ final class CameraManager: NSObject, ObservableObject {
         //   重配管线（官方文档），同值赋值也可能触发，故只在真变化时写。
         // - 成片（photo/movie）用协调器地平线角，只写 EXIF/轨道矩阵，
         //   不旋像素，便宜且与官方 AVCam 一致。
-        let previewAngle: CGFloat = rotationLocked ? 90 : connectionRotationAngle
+        // v1.5.3 旋转重做（官方清单）：videoOutput 连接角恒 0（传感器原生
+        // 横向帧），不在连接上旋像素——前置 data output 实测无视 90°、
+        // 改角还触发管线重构闪烁。预览帧在 CI 管线按方向+前后摄旋转
+        // （见 captureOutput），与控件同一方向事件、同一帧生效。
+        // 成片（photo/movie）用协调器地平线角，只写 EXIF/轨道矩阵。
+        let previewAngle: CGFloat = 0
         let captureAngle: CGFloat = rotationLocked ? 90
             : (coordinatorCaptureAngle ?? connectionRotationAngle)
         for output in [videoOutput, movieOutput, photoOutput] as [AVCaptureOutput] {
@@ -1710,6 +1719,34 @@ final class CameraManager: NSObject, ObservableObject {
 
 // MARK: - 预览帧 / Night ART 累积
 
+extension CameraManager {
+    /// 预览帧摆正：连接角恒 0，帧为传感器原生横向。按设备方向把帧转到
+    /// 「内容坐标」正向（内容即手动旋转的整套 UI，横屏时其顶边朝机顶）。
+    /// 角度表（顺时针，WebRTC/传感器实测）：竖屏 90（前后同）、倒置 270
+    /// （前后同）、landscapeLeft 后 0/前 180、landscapeRight 后 180/前 0。
+    /// 前后摄横屏差 180° 是传感器朝向差，此前前后同角正是前置横躺根因。
+    /// CIImage 坐标 y 向上，CGAffineTransform 正角为逆时针，故取负。
+    nonisolated static func orientPreviewFrame(_ img: CIImage, orientationRaw: Int,
+                                               isFront: Bool, locked: Bool) -> CIImage {
+        let cw: CGFloat
+        if locked {
+            cw = 90
+        } else {
+            switch UIDeviceOrientation(rawValue: orientationRaw) ?? .portrait {
+            case .landscapeLeft: cw = isFront ? 180 : 0
+            case .landscapeRight: cw = isFront ? 0 : 180
+            case .portraitUpsideDown: cw = 270
+            default: cw = 90
+            }
+        }
+        guard cw != 0 else { return img }
+        let rotated = img.transformed(by: CGAffineTransform(rotationAngle: -cw * .pi / 180))
+        // 旋转后 extent 原点偏移，归一化回 (0,0) 防裁切/滤镜错位
+        return rotated.transformed(by: CGAffineTransform(
+            translationX: -rotated.extent.origin.x, y: -rotated.extent.origin.y))
+    }
+}
+
 extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
     nonisolated func captureOutput(_ output: AVCaptureOutput,
                                    didOutput sampleBuffer: CMSampleBuffer,
@@ -1728,6 +1765,8 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         if accumulating {
             var rawFrame = CIImage(cvPixelBuffer: pb)
             let ncfg = currentPreviewConfig()
+            rawFrame = Self.orientPreviewFrame(rawFrame, orientationRaw: ncfg.orientationRaw,
+                                               isFront: ncfg.isFront, locked: rotationLockedSnapshot())
             var frame = ImagePipeline.crop(rawFrame, ratio: ratio)
             if frame.extent.width > 1280 {
                 let s = 1280 / frame.extent.width
@@ -1778,7 +1817,8 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             let scale = previewCap / rawLong
             raw = raw.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        // 前摄帧方向由 RotationCoordinator 连接角保证，不再 CI 兜底旋转
+        raw = Self.orientPreviewFrame(raw, orientationRaw: cfg.orientationRaw,
+                                      isFront: cfg.isFront, locked: rotationLockedSnapshot())
         var img = ImagePipeline.crop(raw, ratio: cfg.ratio)
         img = ImagePipeline.applyPreview(img, preset: cfg.preset, lut: cfg.lut,
                                          intensity: cfg.intensity, postAdjust: cfg.postAdjust)

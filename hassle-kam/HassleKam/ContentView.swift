@@ -1491,7 +1491,9 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var interfaceIsLandscape = false
     /// 横屏布局：设备横握或界面已横屏都走左取景右控制列
-    private var isLandscapeUI: Bool { autoLandscape && (deviceOrientation.isLandscape || interfaceIsLandscape) }
+    // 界面恒竖屏（同系统相机）：横屏靠手动旋转整套内容，
+    // 不再让系统转界面——两套旋转叠加正是横屏取景错位根因。
+    private var isLandscapeUI: Bool { autoLandscape && deviceOrientation.isLandscape }
     /// 是否在拍摄界面：进机身选择/设置/暗房/相册时停 session，绿灯熄灭
     private var cameraSurfaceActive: Bool {
         phase == .camera && !showSettings && !showDarkroom && !showGallery
@@ -1510,12 +1512,11 @@ struct ContentView: View {
     /// 内容顶边须朝左 = 逆时针 -90°（SwiftUI 正角为顺时针）；
     /// 此前符号反了，横屏控件与取景横竖错位（录屏实证）。
     private var controlRotation: Double {
-        guard autoLandscape, !interfaceIsLandscape else { return 0 }
+        guard autoLandscape else { return 0 }
         switch deviceOrientation {
         case .landscapeLeft: return -90
         case .landscapeRight: return 90
-        case .portraitUpsideDown: return 180
-        default: return 0
+        default: return 0  // 倒置不转（同系统相机）
         }
     }
 
@@ -1614,7 +1615,7 @@ struct ContentView: View {
         .onChange(of: motionOrientation.orientation) { o in
             // 加速度计方向：旋转锁定下同样生效，横屏时文字图标手动跟随旋转
             // 自动横屏关闭时界面与取景方向都锁定竖屏（躺床上转来转去不跟随）
-            let effective: UIDeviceOrientation = autoLandscape ? o : .portrait
+            let effective: UIDeviceOrientation = (autoLandscape && o != .portraitUpsideDown) ? o : .portrait
             deviceOrientation = effective
             camera.setDeviceOrientation(effective)
         }
@@ -1628,8 +1629,7 @@ struct ContentView: View {
                 let scene = UIApplication.shared.connectedScenes
                     .compactMap { $0 as? UIWindowScene }.first
                 scene?.requestGeometryUpdate(
-                    .iOS(interfaceOrientations: on ? [.portrait, .landscapeLeft, .landscapeRight]
-                                                   : [.portrait]))
+                    .iOS(interfaceOrientations: [.portrait]))
                 scene?.keyWindow?.rootViewController?
                     .setNeedsUpdateOfSupportedInterfaceOrientations()
             }
@@ -4143,7 +4143,7 @@ struct ContentView: View {
         // 设置界面随横屏转动：界面已横屏时系统自动转；旋转锁定下界面
         // 未转时与取景 UI 同样手动旋转（自动横屏关时 controlRotation=0）
         GeometryReader { geo in
-            SettingsSheet(palette: palette, mode: xcamMode,
+            SettingsSheet(palette: palette, contentWidth: abs(controlRotation) == 90 ? geo.size.height : geo.size.width, mode: xcamMode,
                           volumeShutter: $volumeShutter, developAnim: $developAnim, developSpeed: $developSpeed,
                           shutterSoundOn: $shutterSoundOn, shutterStyle: $shutterStyle,
                           autoLandscape: $autoLandscape, voiceShutter: $voiceShutterOn,
@@ -4338,6 +4338,7 @@ struct FrameTextSettingsView: View {
 
 struct SettingsSheet: View {
     let palette: HKPalette
+    var contentWidth: CGFloat? = nil
     var mode: XCamMode = .kodak
     @Binding var volumeShutter: Bool
     @Binding var developAnim: Bool
@@ -4463,6 +4464,8 @@ struct SettingsSheet: View {
                         }
                         .padding(.vertical, 6).padding(.horizontal, 2)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .clipped()
                     Text("点选即切换；切换后 iOS 会弹系统提示，点「好」即可（系统弹窗样式无法更改）。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
                     if let msg = iconMessage {
@@ -4602,9 +4605,12 @@ struct SettingsSheet: View {
                     Spacer(minLength: 30)
                 }
                 .padding(.horizontal, 20)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                // 宽度钳制在屏幕内：横向图标滚动区曾把 VStack 撑宽于
+                // sheet，右边内容被裁且露出异色竖边（双层边框观感）
+                .frame(width: contentWidth ?? UIScreen.main.bounds.width, alignment: .leading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

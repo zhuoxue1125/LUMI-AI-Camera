@@ -4,9 +4,9 @@ import UIKit
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        // 设置「自动横屏」关闭时界面锁定竖屏
-        let auto = UserDefaults.standard.object(forKey: "xcam.autoLandscape") as? Bool ?? true
-        return auto ? [.portrait, .landscapeLeft, .landscapeRight] : [.portrait]
+        // 界面恒竖屏（同系统相机）：横屏由手动旋转整套取景 UI 实现，
+        // 系统转界面与手动旋转叠加是横屏取景错位/不同步的根因。
+        return [.portrait]
     }
 }
 
