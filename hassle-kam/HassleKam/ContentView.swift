@@ -4113,6 +4113,8 @@ struct ContentView: View {
             .animation(.easeInOut(duration: 0.3), value: controlRotation)
         }
         .presentationDetents([.medium, .large])
+        // 面板底色铺满：sheet 默认白底不再从右边/圆角处露白边
+        .presentationBackground(palette.bodyBottom)
     }
 
     private var gallerySheet: some View {
@@ -4363,6 +4365,7 @@ struct SettingsSheet: View {
 
     var body: some View {
         ZStack {
+            palette.bodyBottom.ignoresSafeArea()
             LeatherView(palette: palette, mode: mode, plate: false).ignoresSafeArea()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 8) {
