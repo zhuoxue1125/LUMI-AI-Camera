@@ -1523,6 +1523,24 @@ enum SpectralDarkroom {
         FilmStock(id: "fp4", name: "FP4 Plus 125", kind: "黑白卷", gamma: 0.8, toe: 0.14, shoulder: 0.18,
                   dyePeak: (560, 560, 560), dyeWidth: (150, 150, 150), grain: 0.03, halation: 0.18,
                   shadowCast: (0, 0, 0), mono: true, reversal: false, defaultPaper: "bw_paper"),
+        FilmStock(id: "brand_leica", name: "徕卡德味", kind: "品牌风格", gamma: 0.78, toe: 0.10, shoulder: 0.14,
+                  dyePeak: (652, 540, 442), dyeWidth: (54, 44, 36), grain: 0.028, halation: 0.16,
+                  shadowCast: (-0.006, 0.0, 0.010), mono: false, reversal: false, defaultPaper: "kodak_paper"),
+        FilmStock(id: "brand_hassel", name: "哈苏 HNCS", kind: "品牌风格", gamma: 0.60, toe: 0.19, shoulder: 0.24,
+                  dyePeak: (650, 545, 448), dyeWidth: (60, 48, 42), grain: 0.012, halation: 0.10,
+                  shadowCast: (0.0, 0.002, 0.004), mono: false, reversal: false, defaultPaper: "kodak_paper"),
+        FilmStock(id: "brand_fuji_cn", name: "富士经典负片", kind: "品牌风格", gamma: 0.68, toe: 0.15, shoulder: 0.18,
+                  dyePeak: (643, 538, 450), dyeWidth: (57, 46, 42), grain: 0.04, halation: 0.20,
+                  shadowCast: (-0.010, 0.008, 0.002), mono: false, reversal: false, defaultPaper: "fuji_paper"),
+        FilmStock(id: "brand_ricoh_gr", name: "理光 GR 正片", kind: "品牌风格", gamma: 0.80, toe: 0.09, shoulder: 0.13,
+                  dyePeak: (654, 542, 440), dyeWidth: (52, 42, 34), grain: 0.035, halation: 0.14,
+                  shadowCast: (-0.008, 0.002, 0.012), mono: false, reversal: false, defaultPaper: "fuji_paper"),
+        FilmStock(id: "brand_pana", name: "松下 LUMIX 自然", kind: "品牌风格", gamma: 0.62, toe: 0.17, shoulder: 0.22,
+                  dyePeak: (648, 544, 446), dyeWidth: (59, 47, 40), grain: 0.015, halation: 0.12,
+                  shadowCast: (0.0, 0.004, 0.006), mono: false, reversal: false, defaultPaper: "kodak_paper"),
+        FilmStock(id: "brand_afp", name: "法新社新闻红", kind: "品牌风格", gamma: 0.84, toe: 0.08, shoulder: 0.12,
+                  dyePeak: (660, 536, 438), dyeWidth: (50, 40, 32), grain: 0.045, halation: 0.22,
+                  shadowCast: (0.008, -0.002, -0.004), mono: false, reversal: false, defaultPaper: "kodak_paper"),
     ]
     static let papers: [PhotoPaper] = [
         PhotoPaper(id: "kodak_paper", name: "柯达相纸", gamma: 1.85, sensPeak: (650, 545, 450), dmax: 2.25),
@@ -1798,6 +1816,7 @@ struct DarkroomView: View {
     @State private var developProgress = 1.0
     @State private var developing = false
     @State private var safelightPulse = false
+    @State private var washPulse = false
 
     private var film: FilmStock { SpectralDarkroom.films.first { $0.id == filmId } ?? SpectralDarkroom.films[0] }
     private var paper: PhotoPaper { SpectralDarkroom.papers.first { $0.id == paperId } ?? SpectralDarkroom.papers[0] }
@@ -1823,10 +1842,10 @@ struct DarkroomView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         trayView
                         actionRow
+                        edgePanel
                         filmShelf
                         paperShelf
                         enlargerPanel
-                        edgePanel
                         lightTableEntry
                         Text("81 波长（380–780nm）染料吸收 × 相纸感光逐波长积分 · 本机离线 · 原图不动另存成片。模型思路参考开源 spektrafilm（GPL-3.0）独立重写，非厂商实测光谱；RAW/ProRAW 走系统解码后冲洗。")
                             .font(.system(size: 10.5)).foregroundColor(dimText.opacity(0.8))
@@ -1962,10 +1981,16 @@ struct DarkroomView: View {
                 }
                 .buttonStyle(.plain)
             }
-            Button { save() } label: {
+            Button {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.55)) {
+                    washPulse.toggle()
+                }
+                save()
+            } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "square.and.arrow.down")
-                    Text("冲洗另存")
+                    Text(developing ? "冲洗中…" : "冲洗")
                 }
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(preview == nil ? dimText : paperWhite)
@@ -1973,6 +1998,7 @@ struct DarkroomView: View {
                 .background(RoundedRectangle(cornerRadius: 13)
                     .fill(preview == nil ? Color.white.opacity(0.05) : safelight.opacity(0.85)))
                 .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.16), lineWidth: 1))
+                .scaleEffect(washPulse ? 1.06 : 1.0)
             }
             .buttonStyle(.plain)
             .disabled(preview == nil || developing)
@@ -1989,11 +2015,35 @@ struct DarkroomView: View {
         }
     }
 
+    private func filmSuitability(_ f: FilmStock) -> String {
+        switch f.id {
+        case "portra400", "portra160": return "适合人像 · 肤色柔和"
+        case "ektar100": return "适合风光 · 色彩浓郁"
+        case "gold200", "ultramax400": return "适合日常 · 暖调生活"
+        case "velvia50": return "适合风光 · 高饱和"
+        case "kodachrome64", "ektachrome100", "provia100f": return "适合旅行 · 通透锐利"
+        case "vision500t", "cinestill800t": return "适合夜景 · 灯光光晕"
+        case "vision250d": return "适合白天电影感"
+        case "classicneg", "brand_fuji_cn": return "适合街头 · 青绿暗部"
+        case "trix400", "hp5": return "适合纪实黑白 · 粗颗粒"
+        case "brand_leica": return "适合街头 · 高反差德味"
+        case "brand_hassel": return "适合人像风光 · 自然色"
+        case "brand_ricoh_gr": return "适合街拍 · 硬朗直出"
+        case "brand_pana": return "适合视频截图 · 自然"
+        case "brand_afp": return "适合新闻现场 · 强红"
+        default:
+            if f.mono { return "适合黑白 · 光影线条" }
+            if f.reversal { return "适合风光 · 通透" }
+            if f.kind == "电影卷" { return "适合电影感场景" }
+            return "适合日常记录"
+        }
+    }
+
     /// 胶片架：按类分组的胶卷盒
     private var filmShelf: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHead("胶片", "FILM STOCK")
-            ForEach(["彩色负片", "反转片", "电影卷", "黑白卷"], id: \.self) { kind in
+            ForEach(["品牌风格", "彩色负片", "反转片", "电影卷", "黑白卷"], id: \.self) { kind in
                 let films = SpectralDarkroom.films.filter { $0.kind == kind }
                 if !films.isEmpty {
                     Text(kind).font(.system(size: 10.5, weight: .semibold)).tracking(1.5)
@@ -2028,6 +2078,10 @@ struct DarkroomView: View {
                     .font(.system(size: 13, weight: .bold, design: .serif))
                     .foregroundColor(selected ? .black.opacity(0.9) : paperWhite)
                     .lineLimit(1)
+                Text(filmSuitability(f))
+                    .font(.system(size: 9.5))
+                    .foregroundColor(selected ? .black.opacity(0.62) : dimText)
+                    .lineLimit(1)
                 // 齿孔饰纹
                 HStack(spacing: 3) {
                     ForEach(0..<7, id: \.self) { _ in
@@ -2038,7 +2092,7 @@ struct DarkroomView: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
-            .frame(width: 132, alignment: .leading)
+            .frame(width: 148, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 12)
                 .fill(selected
                       ? LinearGradient(colors: [amber, Color(red: 0.93, green: 0.52, blue: 0.14)],
@@ -2120,7 +2174,7 @@ struct DarkroomView: View {
 
     private var edgePanel: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionHead("片边画幅", "FILM EDGE")
+            sectionHead("边框", "FILM EDGE · 可换可关")
             HStack(spacing: 8) {
                 ForEach(["无", "135", "半格", "120", "Super8", "70mm"], id: \.self) { fmt in
                     let selected = edgeFormat == fmt
@@ -2378,7 +2432,7 @@ struct DarkroomView: View {
                 PHAssetChangeRequest.creationRequestForAsset(from: preview)
             } completionHandler: { ok, _ in
                 DispatchQueue.main.async {
-                    status = ok ? "已冲洗另存到相册（原图未动），也铺上了观片台" : "保存失败"
+                    status = ok ? "冲洗完成，已存相册（原图未动），也铺上了观片台" : "保存失败"
                     if ok { lightTable.append(preview) }
                 }
             }

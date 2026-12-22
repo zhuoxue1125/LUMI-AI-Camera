@@ -302,12 +302,39 @@ struct EngravedLabel: View {
 /// Leatherette body covering: vertical gradient + fine deterministic grain.
 struct LeatherView: View {
     let palette: HKPalette
+    var mode: XCamMode = .kodak
     var body: some View {
         ZStack {
             LinearGradient(colors: [palette.bodyTop, palette.bodyBottom],
                            startPoint: .top, endPoint: .bottom)
+            // 各品牌机身外观：富士银顶 / 徕卡黑漆黄铜边 / 柯达黄红饰条 /
+            // 哈苏橙线 / 法新社蓝格 / 理光哑光斜纹 / 松下碳纤维
+            VStack(spacing: 0) {
+                switch mode {
+                case .fuji:
+                    LinearGradient(colors: [Color(hk: 0xE8EAEC), Color(hk: 0xB9BCC0), Color(hk: 0x8F9296)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 118)
+                    Rectangle().fill(Color(hk: 0xE60012)).frame(height: 2.5)
+                case .leica:
+                    Rectangle().fill(Color(hk: 0x0A0A0B)).frame(height: 118)
+                    Rectangle().fill(Color(hk: 0xB08D57)).frame(height: 1.6)
+                case .kodak:
+                    Rectangle().fill(Color(hk: 0xFFC72C)).frame(height: 5)
+                    Rectangle().fill(Color(hk: 0xE31837)).frame(height: 3)
+                case .hassel:
+                    Rectangle().fill(Color(hk: 0xFF6A00)).frame(height: 2)
+                case .afp:
+                    Rectangle().fill(Color(hk: 0x1B5FA8)).frame(height: 4)
+                case .ricoh:
+                    Rectangle().fill(Color(hk: 0x3FAE6A)).frame(height: 2)
+                case .pana:
+                    Rectangle().fill(Color(hk: 0x28C8D2)).frame(height: 2)
+                }
+                Spacer()
+            }
             Canvas { ctx, size in
-                let step: CGFloat = 6
+                let step: CGFloat = mode == .leica ? 4.2 : mode == .pana ? 5 : mode == .fuji ? 7.5 : 6
                 var y: CGFloat = 3
                 while y < size.height {
                     var x: CGFloat = 3
@@ -705,6 +732,7 @@ struct HistogramView: View {
 
 final class LevelManager: ObservableObject {
     @Published var rollDegrees: Double = 0
+    @Published var pitchDegrees: Double = 0
     private let motion = CMMotionManager()
     func start() {
         guard motion.isDeviceMotionAvailable, !motion.isDeviceMotionActive else { return }
@@ -713,6 +741,7 @@ final class LevelManager: ObservableObject {
             guard let self, let data else { return }
             // Portrait: roll about the device's long axis -> horizon tilt.
             self.rollDegrees = data.attitude.roll * 180 / .pi
+            self.pitchDegrees = data.attitude.pitch * 180 / .pi
         }
     }
     func stop() { motion.stopDeviceMotionUpdates() }
@@ -1248,6 +1277,18 @@ struct FocalTicksView: View {
     }
 }
 
+struct TopItemDropDelegate: DropDelegate {
+    let target: String
+    @Binding var dragging: String?
+    let move: (String, String) -> Void
+    func dropEntered(info: DropInfo) {
+        guard let dragging, dragging != target else { return }
+        withAnimation(.easeInOut(duration: 0.18)) { move(dragging, target) }
+    }
+    func performDrop(info: DropInfo) -> Bool { dragging = nil; return true }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+}
+
 struct ContentView: View {
     @StateObject private var camera = CameraManager()
     @StateObject private var level = LevelManager()
@@ -1293,6 +1334,10 @@ struct ContentView: View {
     @State private var showFilterPicker = false
     @State private var filterCategory = "全部"
     @State private var showDarkroom = false
+    @State private var showTopPanel = false
+    @AppStorage("xcam.topOrder") private var topOrderRaw = "flash,format,hdr,live,night,texture,grid,level,histogram,peaking,zebra"
+    @AppStorage("xcam.topPinned") private var topPinnedRaw = ""
+    @State private var draggingTopItem: String? = nil
     @State private var showFramePicker = false
     @State private var framePreviews: [FrameStyle: UIImage] = [:]
     @State private var showFrameTextInPicker = false
@@ -1479,8 +1524,8 @@ struct ContentView: View {
             if on && phase == .camera { level.start() } else { level.stop() }
         }
         .sheet(isPresented: $showSettings) { settingsSheet }
-        .sheet(isPresented: $showGallery) { gallerySheet }
-        .sheet(isPresented: $showDarkroom) { DarkroomView() }
+        .fullScreenCover(isPresented: $showGallery) { gallerySheet }
+        .fullScreenCover(isPresented: $showDarkroom) { DarkroomView() }
         .fileImporter(isPresented: $importingLUT,
                       allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data, UTType(filenameExtension: "bin") ?? .data],
                       allowsMultipleSelection: true) { result in
@@ -1807,7 +1852,7 @@ struct ContentView: View {
 
     private var cameraContent: some View {
         ZStack(alignment: .bottom) {
-            LeatherView(palette: palette).ignoresSafeArea()
+            LeatherView(palette: palette, mode: xcamMode).ignoresSafeArea()
             // 安卓实机布局：顶部胶囊栏 → 品牌刻字 → 取景框 → 模式胶囊+焦段
             // → 胶片强度/颗粒 → 参数条 → 相册/品牌快门/刻字
             if isLandscapeUI {
@@ -1860,6 +1905,7 @@ struct ContentView: View {
                     .transition(.opacity)
                 proPanel.transition(.move(edge: .bottom))
             }
+            if showTopPanel { topPanelOverlay.transition(.opacity) }
             if showSkinPicker { skinPickerOverlay.transition(.opacity) }
             if showFilterPicker { filterPickerOverlay.transition(.opacity) }
             if showFramePicker { framePickerOverlay.transition(.opacity) }
@@ -1870,6 +1916,7 @@ struct ContentView: View {
             }
         }
         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: showPro)
+        .animation(.easeInOut(duration: 0.22), value: showTopPanel)
         .animation(.easeInOut(duration: 0.22), value: showSkinPicker)
         .animation(.easeInOut(duration: 0.22), value: showFilterPicker)
         .animation(.easeInOut(duration: 0.22), value: showFramePicker)
@@ -1905,31 +1952,82 @@ struct ContentView: View {
         .buttonStyle(.plain)
     }
 
+    // 顶部集合：红圈项+辅助线收进右上角按钮弹窗；弹窗内长按拖拽排序，
+    // 点图钉固定到顶部栏（持久保存）
+    private var topItems: [String] {
+        let all = ["flash", "format", "hdr", "live", "night", "texture",
+                   "grid", "level", "histogram", "peaking", "zebra"]
+        var order = topOrderRaw.split(separator: ",").map(String.init).filter { all.contains($0) }
+        for a in all where !order.contains(a) { order.append(a) }
+        return order
+    }
+    private var topPinned: [String] {
+        topPinnedRaw.split(separator: ",").map(String.init).filter { topItems.contains($0) }
+    }
+    private func topItemLabel(_ id: String) -> (String, String, Bool) {
+        switch id {
+        case "flash": return ("闪光灯", camera.flashOn ? "bolt.fill" : "bolt", camera.flashOn)
+        case "format": return (useHEIFStored ? "HEIF" : "JPG", "photo", useHEIFStored)
+        case "hdr": return (hdrOn ? "HDR开" : "HDR自动", "sun.max", hdrOn)
+        case "live": return (livePhotoOn ? "LIVE开" : "LIVE", "livephoto", livePhotoOn)
+        case "night": return ("夜景", "moon.stars", shootMode == .night)
+        case "texture": return (textureChipLabel, "camera.filters", true)
+        case "grid": return ("辅助线", "square.grid.3x3", gridMode != 0)
+        case "level": return ("水平仪", "airplane", showLevel)
+        case "histogram": return ("直方图", "chart.bar.xaxis", showHistogram)
+        case "peaking": return ("峰值对焦", "scope", peaking)
+        default: return ("斑马纹", "line.diagonal", zebra)
+        }
+    }
+    private func topItemAction(_ id: String) {
+        switch id {
+        case "flash": camera.toggleFlash()
+        case "format": useHEIFStored.toggle(); camera.useHEIF = useHEIFStored
+        case "hdr": hdrOn.toggle()
+        case "live":
+            livePhotoOn.toggle(); camera.livePhotoEnabled = livePhotoOn
+            camera.statusText = livePhotoOn ? "Live 图开：静态图 + 3 秒视频（带滤镜）" : "Live 图关"
+        case "night": setMode(shootMode == .night ? .normal : .night)
+        case "texture": showTopPanel = false; showFilterPicker = true
+        case "grid": gridMode = (gridMode + 1) % 3
+        case "level": showLevel.toggle()
+        case "histogram": showHistogram.toggle()
+        case "peaking": peaking.toggle(); camera.showPeaking = peaking
+        default: zebra.toggle(); camera.showZebra = zebra
+        }
+    }
+    private func togglePin(_ id: String) {
+        var pins = topPinned
+        if pins.contains(id) { pins.removeAll { $0 == id } } else { pins.append(id) }
+        topPinnedRaw = pins.joined(separator: ",")
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+    private func moveTopItem(_ from: String, to target: String) {
+        guard from != target else { return }
+        var order = topItems
+        guard let fi = order.firstIndex(of: from), let ti = order.firstIndex(of: target) else { return }
+        order.remove(at: fi); order.insert(from, at: ti)
+        topOrderRaw = order.joined(separator: ",")
+    }
+
     private var topCapsuleBar: some View {
         HStack(spacing: 6) {
             topChip("", systemImage: "chevron.left", large: true) {
                 level.stop()
                 withAnimation(.easeInOut(duration: 0.35)) { phase = .picker }
             }
-            topChip("", systemImage: camera.flashOn ? "bolt.fill" : "bolt",
-                    active: camera.flashOn) { camera.toggleFlash() }
-            topChip(useHEIFStored ? "HEIF" : "JPG") {
-                useHEIFStored.toggle()
-                camera.useHEIF = useHEIFStored
+            // 固定到顶部的项目
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(topPinned, id: \.self) { id in
+                        let info = topItemLabel(id)
+                        topChip(info.0, systemImage: info.1, active: info.2) { topItemAction(id) }
+                    }
+                }
             }
-            topChip(hdrOn ? "HDR开" : "HDR自动", active: hdrOn) { hdrOn.toggle() }
-            topChip(livePhotoOn ? "LIVE开" : "LIVE", active: livePhotoOn) {
-                livePhotoOn.toggle()
-                camera.livePhotoEnabled = livePhotoOn
-                camera.statusText = livePhotoOn ? "Live 图开：静态图 + 3 秒视频" : "Live 图关"
-            }
-            topChip("夜景", active: shootMode == .night) {
-                setMode(shootMode == .night ? .normal : .night)
-            }
-            topChip(textureChipLabel, active: true) { showFilterPicker = true }
             Spacer(minLength: 0)
-            topChip("", systemImage: "square.grid.3x3", active: gridMode != 0, large: true) {
-                gridMode = (gridMode + 1) % 3
+            topChip("", systemImage: "slider.horizontal.3", active: showTopPanel, large: true) {
+                showTopPanel.toggle()
             }
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
                 showPro = true
@@ -1939,6 +2037,71 @@ struct ContentView: View {
         .padding(.top, 6).padding(.bottom, 2)
     }
 
+    private var topPanelOverlay: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.opacity(0.38).ignoresSafeArea()
+                .onTapGesture { showTopPanel = false }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text("拍摄选项").font(.system(size: 15, weight: .bold, design: .serif))
+                        .foregroundColor(palette.bodyText)
+                    Spacer()
+                    Text("长按拖拽排序 · 图钉固定顶部")
+                        .font(.system(size: 10)).foregroundColor(palette.dimText)
+                }
+                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+                ForEach(topItems, id: \.self) { id in
+                    let info = topItemLabel(id)
+                    HStack(spacing: 12) {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.system(size: 13)).foregroundColor(palette.dimText)
+                        Image(systemName: info.1)
+                            .font(.system(size: 15))
+                            .foregroundColor(info.2 ? palette.accent : palette.bodyText)
+                            .frame(width: 24)
+                        Text(info.0).font(.system(size: 14, weight: info.2 ? .bold : .regular))
+                            .foregroundColor(palette.bodyText).lineLimit(1)
+                        Spacer()
+                        if info.2 {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundColor(palette.accent)
+                        }
+                        Button { togglePin(id) } label: {
+                            Image(systemName: topPinned.contains(id) ? "pin.fill" : "pin")
+                                .font(.system(size: 15))
+                                .foregroundColor(topPinned.contains(id) ? palette.accent : palette.dimText)
+                                .frame(width: 36, height: 36)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 5)
+                    .contentShape(Rectangle())
+                    .background(draggingTopItem == id ? Color.white.opacity(0.10) : Color.clear)
+                    .onTapGesture { topItemAction(id) }
+                    .onDrag {
+                        draggingTopItem = id
+                        return NSItemProvider(object: id as NSString)
+                    }
+                    .onDrop(of: [.text], delegate: TopItemDropDelegate(
+                        target: id,
+                        dragging: $draggingTopItem,
+                        move: { from, to in moveTopItem(from, to: to) }))
+                    if id != topItems.last {
+                        Rectangle().fill(Color.white.opacity(0.07)).frame(height: 0.7)
+                            .padding(.leading, 52)
+                    }
+                }
+                .padding(.bottom, 10)
+            }
+            .frame(width: 300)
+            .background(RoundedRectangle(cornerRadius: 20)
+                .fill(Color(hk: 0x17181A).opacity(0.97)))
+            .overlay(RoundedRectangle(cornerRadius: 20)
+                .stroke(Color.white.opacity(0.14), lineWidth: 1))
+            .shadow(color: .black.opacity(0.6), radius: 24, y: 10)
+            .padding(.top, 58).padding(.trailing, 12)
+        }
+    }
 
     /// 品牌标志条：每台机身各自的标志性元素（不只是换颜色）
     @ViewBuilder
@@ -2206,16 +2369,19 @@ struct ContentView: View {
         } label: {
             VStack(spacing: 2) {
                 Text(xcamMode.brandTitle)
-                    .font(.system(size: xcamMode == .afp || xcamMode == .hassel ? 21 : 26,
-                                  weight: .heavy))
-                    .tracking(3)
-                    .foregroundColor(xcamMode.brandTitleColor)
+                    .font(xcamMode == .leica
+                          ? .system(size: 24, weight: .semibold, design: .serif)
+                          : .system(size: xcamMode == .afp || xcamMode == .hassel ? 21 : 26,
+                                    weight: .heavy))
+                    .tracking(xcamMode == .leica ? 6 : 3)
+                    .foregroundColor(xcamMode == .fuji ? Color(hk: 0x1B1B1E)
+                                     : xcamMode.brandTitleColor)
                     .shadow(color: Color.black.opacity(0.6), radius: 0, x: 0, y: 1)
                     .lineLimit(1)
                 Text(xcamMode.brandSubtitle)
                     .font(.system(size: 8.5, weight: .semibold))
                     .tracking(2.6)
-                    .foregroundColor(palette.dimText)
+                    .foregroundColor(xcamMode == .fuji ? Color(hk: 0x4A4D50) : palette.dimText)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
@@ -3495,24 +3661,71 @@ struct ContentView: View {
         .allowsHitTesting(false)
     }
 
+    /// 飞机姿态仪风格水平仪：天/地滚转 + 俯仰刻度 + 固定机翼符号
     private func levelOverlay(width w: CGFloat, height h: CGFloat) -> some View {
         let rawRoll = level.rollDegrees
         let roll = isLandscapeUI ? (rawRoll > 0 ? rawRoll - 90 : rawRoll + 90) : rawRoll
+        let pitch = max(-30, min(30, level.pitchDegrees + 90))  // 竖握约 -90，归零到地平
         let aligned = abs(roll) < 1.0
-        return ZStack {
-            Rectangle().fill(Color.white.opacity(0.35)).frame(width: 46, height: 1)
-                .offset(x: -52)
-            Rectangle().fill(Color.white.opacity(0.35)).frame(width: 46, height: 1)
-                .offset(x: 52)
-            Rectangle().fill(aligned ? Color(hk: 0x7ED957) : palette.accent)
-                .frame(width: 74, height: 1.8)
+        let d: CGFloat = 92
+        return VStack(spacing: 4) {
+            ZStack {
+                // 天地盘（随滚转/俯仰动）
+                ZStack {
+                    VStack(spacing: 0) {
+                        Rectangle().fill(LinearGradient(
+                            colors: [Color(hk: 0x2E7FC2), Color(hk: 0x7FC4E8)],
+                            startPoint: .top, endPoint: .bottom))
+                        Rectangle().fill(LinearGradient(
+                            colors: [Color(hk: 0x8A5A2B), Color(hk: 0x5C3A17)],
+                            startPoint: .top, endPoint: .bottom))
+                    }
+                    .frame(width: d * 1.7, height: d * 1.7)
+                    Rectangle().fill(Color.white).frame(width: d * 1.7, height: 1.6)
+                    // 俯仰刻度线
+                    ForEach([-20, -10, 10, 20], id: \.self) { p in
+                        Rectangle().fill(Color.white.opacity(0.85))
+                            .frame(width: p % 20 == 0 ? 30 : 18, height: 1.2)
+                            .offset(y: CGFloat(p) * 1.1)
+                    }
+                }
+                .offset(y: CGFloat(pitch) * 1.1)
                 .rotationEffect(.degrees(-roll))
+                .frame(width: d, height: d)
+                .clipShape(Circle())
+                // 滚转刻度环
+                ForEach([-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60], id: \.self) { a in
+                    Rectangle().fill(a == 0 ? Color(hk: 0xFFD23F) : Color.white.opacity(0.9))
+                        .frame(width: 1.6, height: a % 30 == 0 ? 9 : 6)
+                        .offset(y: -d / 2 + 5)
+                        .rotationEffect(.degrees(Double(a)))
+                }
+                // 滚转指针（随 roll）
+                TriangleShape().fill(Color.white)
+                    .frame(width: 11, height: 8)
+                    .offset(y: -d / 2 + 12)
+                    .rotationEffect(.degrees(-roll))
+                // 固定机翼符号
+                HStack(spacing: 0) {
+                    Rectangle().fill(Color(hk: 0xFFD23F)).frame(width: 24, height: 3)
+                    Rectangle().fill(Color(hk: 0xFFD23F)).frame(width: 3, height: 9)
+                    Circle().stroke(Color(hk: 0xFFD23F), lineWidth: 2).frame(width: 7, height: 7)
+                    Rectangle().fill(Color(hk: 0xFFD23F)).frame(width: 3, height: 9)
+                    Rectangle().fill(Color(hk: 0xFFD23F)).frame(width: 24, height: 3)
+                }
+                Circle().stroke(aligned ? Color(hk: 0x7ED957) : Color.white.opacity(0.85),
+                                lineWidth: aligned ? 2.4 : 1.6)
+                    .frame(width: d, height: d)
+            }
+            .frame(width: d, height: d)
+            .shadow(color: .black.opacity(0.55), radius: 8, y: 3)
             Text(String(format: "%.1f°", roll))
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundColor(aligned ? Color(hk: 0x7ED957) : .white)
-                .offset(y: 16)
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Capsule().fill(Color.black.opacity(0.55)))
         }
-        .offset(y: h / 2 - 40)
+        .offset(y: h / 2 - 78)
         .allowsHitTesting(false)
     }
 
@@ -4524,14 +4737,21 @@ struct GallerySheet: View {
                     LazyVGrid(columns: columns, spacing: 3) {
                         ForEach(assets, id: \.localIdentifier) { asset in
                             Button { openDetail(asset) } label: {
-                                ZStack {
-                                    Rectangle().fill(Color.white.opacity(0.07))
-                                    if let img = thumbs[asset.localIdentifier] {
-                                        Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
+                                GeometryReader { geo in
+                                    ZStack {
+                                        Rectangle().fill(Color.white.opacity(0.07))
+                                        if let img = thumbs[asset.localIdentifier] {
+                                            Image(uiImage: img).resizable()
+                                                .scaledToFill()
+                                                .frame(width: geo.size.width, height: geo.size.width)
+                                                .clipped()
+                                        }
                                     }
+                                    .frame(width: geo.size.width, height: geo.size.width)
+                                    .clipped()
+                                    .contentShape(Rectangle())
                                 }
                                 .aspectRatio(1, contentMode: .fit)
-                                .clipped()
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
@@ -5549,7 +5769,7 @@ struct PhotoEditorView: View {
     var onClose: () -> Void
     var onSaved: () -> Void
 
-    @State private var tab = "胶片"
+    @State private var tab = "调整"
     @State private var params = EditParams()
     @State private var sourceCI: CIImage? = nil
     @State private var preview: UIImage? = nil
@@ -5570,7 +5790,7 @@ struct PhotoEditorView: View {
     @State private var showBlendPicker = false
     @State private var filmCategory = "全部"
 
-    private let tabs = ["胶片", "调整", "边框", "质感", "裁切"]
+    private let tabs = ["调整", "边框", "质感", "裁切"]
     private let cropOptions: [(String, Double)] = [
         ("Insta", 4.0 / 5.0), ("宽屏", 16.0 / 9.0), ("全景", 65.0 / 24.0),
         ("3:2", 3.0 / 2.0), ("正方形", 1), ("原始", 0),
@@ -5597,8 +5817,9 @@ struct PhotoEditorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Text("照片编辑").font(.system(size: 17, weight: .bold))
+            HStack(spacing: 10) {
+                Text("照片编辑").font(.system(size: 16, weight: .bold)).lineLimit(1)
+                    .fixedSize()
                     .foregroundColor(lightTheme ? .black : .white)
                 Button { undo() } label: {
                     Image(systemName: "arrow.uturn.backward").foregroundColor(undoStack.isEmpty ? .gray : Color(hk: 0xFFC72C))
@@ -5632,20 +5853,28 @@ struct PhotoEditorView: View {
                 }
                 Spacer()
                 Button { save() } label: {
-                    Text(saving ? "导出中…" : "导出照片")
+                    Text(saving ? "导出中" : "导出")
                         .font(.system(size: 14, weight: .bold)).foregroundColor(.white)
-                        .padding(.horizontal, 18).padding(.vertical, 10)
+                        .lineLimit(1).fixedSize()
+                        .padding(.horizontal, 16).padding(.vertical, 9)
                         .background(RoundedRectangle(cornerRadius: 14).fill(Color.black))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.25), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .disabled(saving || sourceCI == nil)
-                if rendering { ProgressView().tint(Color(hk: 0xFFC72C)) }
-                if !status.isEmpty {
-                    Text(status).font(.system(size: 12)).foregroundColor(Color(hk: 0xFFC72C))
-                }
             }
-            .padding(.horizontal, 18).padding(.vertical, 12)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            if rendering || !status.isEmpty {
+                HStack(spacing: 8) {
+                    if rendering { ProgressView().tint(Color(hk: 0xFFC72C)).scaleEffect(0.8) }
+                    if !status.isEmpty {
+                        Text(status).font(.system(size: 12)).foregroundColor(Color(hk: 0xFFC72C))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 16).padding(.bottom, 6)
+            }
 
             ZStack {
                 Color.white.opacity(0.04)
@@ -5685,37 +5914,35 @@ struct PhotoEditorView: View {
                 .frame(height: 196)
                 .background(Color(hk: 0x141416))
 
-            HStack(spacing: 0) {
+            HStack(spacing: 8) {
                 Button { onClose() } label: {
-                    Image(systemName: "xmark").font(.system(size: 19, weight: .bold))
+                    Image(systemName: "xmark").font(.system(size: 17, weight: .bold))
                         .foregroundColor(.white)
-                        .frame(width: 52, height: 52)
+                        .frame(width: 46, height: 46)
                         .background(Circle().fill(Color.white.opacity(0.12)))
                 }
                 .buttonStyle(.plain)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(tabs, id: \.self) { t in
-                            Button { tab = t } label: {
-                                Text(t).font(.system(size: 13.5, weight: tab == t ? .heavy : .regular))
-                                    .foregroundColor(tab == t ? .white : .white.opacity(0.8))
-                                    .padding(.horizontal, 15).padding(.vertical, 9)
-                                    .background(Capsule().fill(tab == t ? Color(hk: 0xE23A2E) : Color.white.opacity(0.10)))
-                            }
-                            .buttonStyle(.plain)
+                HStack(spacing: 6) {
+                    ForEach(tabs, id: \.self) { t in
+                        Button { tab = t } label: {
+                            Text(t).font(.system(size: 13.5, weight: tab == t ? .heavy : .regular))
+                                .foregroundColor(tab == t ? .white : .white.opacity(0.8))
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity).padding(.vertical, 9)
+                                .background(Capsule().fill(tab == t ? Color(hk: 0xE23A2E) : Color.white.opacity(0.10)))
                         }
+                        .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 8)
                 }
                 Button { save() } label: {
                     if saving {
                         ProgressView().tint(.black)
-                            .frame(width: 52, height: 52)
+                            .frame(width: 46, height: 46)
                             .background(Circle().fill(Color(hk: 0xFFC72C)))
                     } else {
-                        Image(systemName: "checkmark").font(.system(size: 21, weight: .heavy))
+                        Image(systemName: "checkmark").font(.system(size: 19, weight: .heavy))
                             .foregroundColor(.black)
-                            .frame(width: 52, height: 52)
+                            .frame(width: 46, height: 46)
                             .background(Circle().fill(Color(hk: 0xFFC72C)))
                     }
                 }
@@ -5789,39 +6016,6 @@ struct PhotoEditorView: View {
                 .padding(.horizontal, 14)
             }
             .padding(.vertical, 10)
-        case "胶片":
-            VStack(spacing: 8) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(["全部", "收藏", "彩色负片", "电影胶片", "反转片", "黑白"], id: \.self) { cat in
-                            Button { filmCategory = cat } label: {
-                                Text(cat).font(.system(size: 13, weight: filmCategory == cat ? .bold : .regular))
-                                    .foregroundColor(filmCategory == cat ? Color(hk: 0xE23A2E) : .white.opacity(0.75))
-                                    .padding(.horizontal, 14).padding(.vertical, 8)
-                                    .background(RoundedRectangle(cornerRadius: 10)
-                                        .fill(filmCategory == cat ? Color(hk: 0xE23A2E).opacity(0.14) : Color.white.opacity(0.06)))
-                                    .overlay(RoundedRectangle(cornerRadius: 10)
-                                        .stroke(filmCategory == cat ? Color(hk: 0xE23A2E) : Color.clear, lineWidth: 1.4))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 14).padding(.top, 10)
-                }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        presetChip(id: "", name: "原图")
-                        ForEach(editorPresets) { preset in
-                            presetChip(id: preset.id, name: preset.name)
-                        }
-                    }
-                    .padding(.horizontal, 14).padding(.top, 12)
-                }
-                RulerControl(title: "强度", value: $params.presetIntensity, range: 0...1,
-                             format: { String(format: "%.0f", $0 * 100) }, vertical: false)
-                    .padding(.horizontal, 26)
-                Spacer()
-            }
         case "调整":
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 6) {

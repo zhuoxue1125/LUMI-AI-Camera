@@ -1212,9 +1212,17 @@ final class CameraManager: NSObject, ObservableObject {
                 self.developImage = thumb
                 self.developToken += 1
                 if let movieURL {
-                    self.saveLivePhoto(photoData: final, movieURL: movieURL) { [weak self] in
-                        try? FileManager.default.removeItem(at: movieURL)
-                        self?.endBusy()
+                    // Live 视频同步套当前滤镜（与静态图一致）
+                    self.filterLiveMovie(url: movieURL, assetID: assetID,
+                                         preset: preset, lut: lut, intensity: intensity,
+                                         postAdjust: postAdjust) { [weak self] filteredURL in
+                        guard let self else { return }
+                        let useURL = filteredURL ?? movieURL
+                        self.saveLivePhoto(photoData: final, movieURL: useURL) { [weak self] in
+                            try? FileManager.default.removeItem(at: movieURL)
+                            if let filteredURL { try? FileManager.default.removeItem(at: filteredURL) }
+                            self?.endBusy()
+                        }
                     }
                 } else {
                     self.saveAssets([[ (.photo, final) ]], thumbnail: thumb,
@@ -1384,6 +1392,46 @@ final class CameraManager: NSObject, ObservableObject {
                     completion()
                 }
             }
+        }
+    }
+
+    /// 给 Live 图的 3 秒视频套与静态图相同的滤镜，保留配对元数据；失败返回 nil 用原视频
+    private func filterLiveMovie(url: URL, assetID: String, preset: FilmPreset,
+                                 lut: CubeLUT?, intensity: Double, postAdjust: Bool,
+                                 completion: @escaping @MainActor (URL?) -> Void) {
+        let asset = AVURLAsset(url: url)
+        guard let export = AVAssetExportSession(asset: asset,
+                                                presetName: AVAssetExportPresetHighestQuality) else {
+            Task { @MainActor in completion(nil) }; return
+        }
+        let out = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hasslekam-live-filtered-\(assetID).mov")
+        try? FileManager.default.removeItem(at: out)
+        export.outputURL = out
+        export.outputFileType = .mov
+        export.shouldOptimizeForNetworkUse = false
+        let idItem = AVMutableMetadataItem()
+        idItem.keySpace = .quickTimeMetadata
+        idItem.key = AVMetadataKey.quickTimeMetadataKeyContentIdentifier.rawValue as NSString
+        idItem.value = assetID as NSString
+        idItem.dataType = kCMMetadataBaseDataType_UTF8 as String
+        let stillItem = AVMutableMetadataItem()
+        stillItem.keySpace = .quickTimeMetadata
+        stillItem.key = "com.apple.quicktime.still-image-time" as NSString
+        stillItem.value = NSNumber(value: 0)
+        stillItem.dataType = kCMMetadataBaseDataType_SInt8 as String
+        export.metadata = [idItem, stillItem]
+        let composition = AVMutableVideoComposition(asset: asset) { request in
+            let src = request.sourceImage.clampedToExtent()
+            let filtered = ImagePipeline.applyPreview(src, preset: preset, lut: lut,
+                                                      intensity: intensity, postAdjust: postAdjust)
+            request.finish(with: filtered.cropped(to: request.sourceImage.extent), context: nil)
+        }
+        export.videoComposition = composition
+        export.exportAsynchronously {
+            let ok = export.status == .completed
+                && FileManager.default.fileExists(atPath: out.path)
+            Task { @MainActor in completion(ok ? out : nil) }
         }
     }
 
