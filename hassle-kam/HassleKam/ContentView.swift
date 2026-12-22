@@ -2141,14 +2141,16 @@ struct ContentView: View {
                     .foregroundColor(palette.plateText)
                     .shadow(color: Color.black.opacity(0.25), radius: 0, x: 0, y: 0.7)
                     .lineLimit(1)
+                if !isLandscapeUI {
                 Text(xcamMode.brandSubtitle)
                     .font(.system(size: 8.5, weight: .semibold))
                     .tracking(2.6)
                     .foregroundColor(palette.plateText.opacity(0.62))
                     .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 5)
+            .padding(.vertical, isLandscapeUI ? 1 : 5)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -3558,71 +3560,39 @@ struct ContentView: View {
         .allowsHitTesting(false)
     }
 
-    /// 飞机姿态仪风格水平仪：天/地滚转 + 俯仰刻度 + 固定机翼符号
+    /// 意境水平仪：几根线条示意——固定中心标记 + 随滚转的地平线，
+    /// 无背景盘、无外圈；水平时整线变绿。
     private func levelOverlay(width w: CGFloat, height h: CGFloat) -> some View {
         let rawRoll = level.rollDegrees
         let roll = isLandscapeUI ? (rawRoll > 0 ? rawRoll - 90 : rawRoll + 90) : rawRoll
-        let pitch = max(-30, min(30, level.pitchDegrees + 90))  // 竖握约 -90，归零到地平
         let aligned = abs(roll) < 1.0
-        let d: CGFloat = 92
-        return VStack(spacing: 4) {
+        let lineColor = aligned ? Color(hk: 0x7ED957) : Color(hk: 0xFFD23F)
+        return VStack(spacing: 6) {
             ZStack {
-                // 天地盘（随滚转/俯仰动）
-                ZStack {
-                    VStack(spacing: 0) {
-                        Rectangle().fill(LinearGradient(
-                            colors: [Color(hk: 0x2E7FC2), Color(hk: 0x7FC4E8)],
-                            startPoint: .top, endPoint: .bottom))
-                        Rectangle().fill(LinearGradient(
-                            colors: [Color(hk: 0x8A5A2B), Color(hk: 0x5C3A17)],
-                            startPoint: .top, endPoint: .bottom))
-                    }
-                    .frame(width: d * 1.7, height: d * 1.7)
-                    Rectangle().fill(Color.white).frame(width: d * 1.7, height: 1.6)
-                    // 俯仰刻度线
-                    ForEach([-20, -10, 10, 20], id: \.self) { p in
-                        Rectangle().fill(Color.white.opacity(0.85))
-                            .frame(width: p % 20 == 0 ? 30 : 18, height: 1.2)
-                            .offset(y: CGFloat(p) * 1.1)
-                    }
+                // 地平线（随滚转，水平时与固定标记重合）
+                HStack(spacing: 34) {
+                    Capsule().fill(lineColor).frame(width: 44, height: 2.4)
+                    Capsule().fill(lineColor).frame(width: 44, height: 2.4)
                 }
-                .offset(y: CGFloat(pitch) * 1.1)
                 .rotationEffect(.degrees(-roll))
-                .frame(width: d, height: d)
-                .clipShape(Circle())
-                // 滚转刻度环
-                ForEach([-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60], id: \.self) { a in
-                    Rectangle().fill(a == 0 ? Color(hk: 0xFFD23F) : Color.white.opacity(0.9))
-                        .frame(width: 1.6, height: a % 30 == 0 ? 9 : 6)
-                        .offset(y: -d / 2 + 5)
-                        .rotationEffect(.degrees(Double(a)))
+                .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
+                // 固定中心标记：小圆 + 上下短竖线
+                VStack(spacing: 3) {
+                    Capsule().fill(Color.white.opacity(0.9)).frame(width: 2, height: 7)
+                    Circle().stroke(aligned ? lineColor : Color.white.opacity(0.9), lineWidth: 1.8)
+                        .frame(width: 9, height: 9)
+                    Capsule().fill(Color.white.opacity(0.9)).frame(width: 2, height: 7)
                 }
-                // 滚转指针（随 roll）
-                TriangleShape().fill(Color.white)
-                    .frame(width: 11, height: 8)
-                    .offset(y: -d / 2 + 12)
-                    .rotationEffect(.degrees(-roll))
-                // 固定机翼符号
-                HStack(spacing: 0) {
-                    Rectangle().fill(Color(hk: 0xFFD23F)).frame(width: 24, height: 3)
-                    Rectangle().fill(Color(hk: 0xFFD23F)).frame(width: 3, height: 9)
-                    Circle().stroke(Color(hk: 0xFFD23F), lineWidth: 2).frame(width: 7, height: 7)
-                    Rectangle().fill(Color(hk: 0xFFD23F)).frame(width: 3, height: 9)
-                    Rectangle().fill(Color(hk: 0xFFD23F)).frame(width: 24, height: 3)
-                }
-                Circle().stroke(aligned ? Color(hk: 0x7ED957) : Color.white.opacity(0.85),
-                                lineWidth: aligned ? 2.4 : 1.6)
-                    .frame(width: d, height: d)
+                .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
             }
-            .frame(width: d, height: d)
-            .shadow(color: .black.opacity(0.55), radius: 8, y: 3)
+            .frame(width: 130, height: 34)
             Text(String(format: "%.1f°", roll))
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundColor(aligned ? Color(hk: 0x7ED957) : .white)
                 .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(Capsule().fill(Color.black.opacity(0.55)))
+                .background(Capsule().fill(Color.black.opacity(0.45)))
         }
-        .offset(y: h / 2 - 78)
+        .offset(y: h / 2 - 70)
         .allowsHitTesting(false)
     }
 
