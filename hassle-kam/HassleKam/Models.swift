@@ -276,12 +276,12 @@ enum XCamMode: String, CaseIterable, Identifiable {
                                 shootModeKey: "normal")
         case .ricoh:
             return ModeSettings(lutChoice: "none", presetId: "ricoh_gr_positive", lutIntensity: 1.0,
-                                aspectKey: AspectMode.portrait34.storageKey, frameKey: FrameStyle.classic.storageKey,
+                                aspectKey: AspectMode.portrait34.storageKey, frameKey: FrameStyle.ricoh.storageKey,
                                 frameOn: true, evBias: -0.3, grainOn: true, grainAmount: 0.03,
                                 shootModeKey: "fast")
         case .pana:
             return ModeSettings(lutChoice: "none", presetId: "pana_vlog709", lutIntensity: 1.0,
-                                aspectKey: AspectMode.portrait34.storageKey, frameKey: FrameStyle.params.storageKey,
+                                aspectKey: AspectMode.portrait34.storageKey, frameKey: FrameStyle.pana.storageKey,
                                 frameOn: true, evBias: 0, grainOn: false, grainAmount: 0.01,
                                 shootModeKey: "normal")
         }
@@ -371,7 +371,7 @@ enum ShootMode: String, CaseIterable, Identifiable {
 }
 
 enum FrameStyle: String, CaseIterable, Identifiable {
-    case none, kodak, leica, hasselWide, afp, fuji, kodakMarkTL, kodakMarkBL, classic, params, luna, noel
+    case none, kodak, leica, hasselWide, afp, fuji, ricoh, pana, kodakMarkTL, kodakMarkBL, classic, params, luna, noel
     var id: String { rawValue }
     var name: String {
         switch self {
@@ -381,6 +381,8 @@ enum FrameStyle: String, CaseIterable, Identifiable {
         case .hasselWide: return "哈苏宽幅框"
         case .afp: return "法新社新闻边"
         case .fuji: return "富士红银框"
+        case .ricoh: return "理光GR黑框"
+        case .pana: return "松下LUMIX框"
         case .kodakMarkTL: return "KODAK标志·左上"
         case .kodakMarkBL: return "KODAK标志·左下"
         case .classic: return "经典白框"
@@ -397,6 +399,8 @@ enum FrameStyle: String, CaseIterable, Identifiable {
         case .hasselWide: return "宽幅白框 · 风光大片"
         case .afp: return "新闻图说 · 纪实现场"
         case .fuji: return "红银刻字 · 胶片模拟"
+        case .ricoh: return "黑框绿标 · 街头快拍"
+        case .pana: return "石墨青标 · 电影色彩"
         case .kodakMarkTL: return "画面内标志 · 左上"
         case .kodakMarkBL: return "画面内标志 · 左下"
         case .classic: return "简约白框 · 百搭"
@@ -1054,7 +1058,7 @@ enum FrameRenderer {
         let background: UIColor
         switch style {
         case .kodak:
-            border = w * 0.030; topBand = w * 0.075; bottom = w * 0.145
+            border = w * 0.030; topBand = w * 0.075; bottom = w * 0.185
             background = UIColor(red: 0.05, green: 0.045, blue: 0.04, alpha: 1)
         case .leica:
             border = w * 0.055; topBand = border; bottom = w * 0.16
@@ -1068,6 +1072,12 @@ enum FrameRenderer {
         case .fuji:
             border = w * 0.05; topBand = border; bottom = w * 0.15
             background = UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1)
+        case .ricoh:
+            border = w * 0.040; topBand = border; bottom = w * 0.14
+            background = UIColor(white: 0.06, alpha: 1)
+        case .pana:
+            border = w * 0.040; topBand = border; bottom = w * 0.14
+            background = UIColor(red: 0.07, green: 0.13, blue: 0.15, alpha: 1)
         case .kodakMarkTL, .kodakMarkBL:
             border = 0; topBand = 0; bottom = 0; background = .black
         case .classic, .noel:
@@ -1182,7 +1192,7 @@ enum FrameRenderer {
                 cream.setFill()
                 var hx = border + holeGap * 0.4
                 while hx + holeW <= size.width - border {
-                    for hy in [topBand * 0.30, stripTop + bottom * 0.10] {
+                    for hy in [topBand * 0.30, stripTop + bottom * 0.045] {
                         let rect = CGRect(x: hx, y: hy, width: holeW, height: holeH)
                         UIBezierPath(roundedRect: rect, cornerRadius: holeH * 0.32).fill()
                     }
@@ -1195,7 +1205,7 @@ enum FrameRenderer {
                 ctx.fill(CGRect(x: 0, y: stripTop, width: size.width, height: max(3, w * 0.006)))
                 let titleFont = text.uiFont(size: fontSize * 1.05, weight: .heavy)
                 let monoFont = text.uiFont(size: fontSize * 0.88, weight: .medium)
-                let y = stripTop + bottom * 0.34
+                let y = stripTop + bottom * 0.30
                 let brandStr = brand("KODAK PORTRA 400")
                 drawLeft(brandStr, x: border, y: y, font: titleFont, color: yellow)
                 let brandW = (brandStr as NSString).size(withAttributes: [.font: titleFont]).width
@@ -1309,6 +1319,28 @@ enum FrameRenderer {
                 drawLeft(dateText, x: size.width - border - (dateText as NSString).size(withAttributes: [.font: monoFont]).width,
                          y: midY - fontSize * 0.55 + CGFloat(usedLines) * fontSize * 1.42,
                          font: monoFont, color: silver)
+            case .ricoh:
+                let green = UIColor(red: 0.16, green: 0.62, blue: 0.32, alpha: 1)
+                let midY = stripTop + bottom * 0.50
+                green.setFill()
+                ctx.fill(CGRect(x: border, y: midY - fontSize * 0.52, width: fontSize * 1.7, height: fontSize * 1.04))
+                drawLeft("GR", x: border + fontSize * 0.32, y: midY - fontSize * 0.42,
+                         font: text.uiFont(size: fontSize * 0.95, weight: .heavy), color: .black)
+                drawLeft(brand("RICOH"), x: border + fontSize * 2.15, y: midY - fontSize * 0.55,
+                         font: text.uiFont(size: fontSize * 1.05, weight: .heavy), color: .white, kern: fontSize * 0.08)
+                drawParamsRight(parts: [aspectText] + paramParts, rightEdge: size.width - border,
+                                y: midY - fontSize * 0.45, baseSize: fontSize * 0.86,
+                                color: UIColor(white: 0.78, alpha: 1), maxWidth: size.width * 0.54)
+            case .pana:
+                let cyan = UIColor(red: 0.16, green: 0.78, blue: 0.82, alpha: 1)
+                let midY = stripTop + bottom * 0.50
+                drawLeft(brand("LUMIX"), x: border, y: midY - fontSize * 0.62,
+                         font: text.uiFont(size: fontSize * 1.12, weight: .heavy), color: .white, kern: fontSize * 0.10)
+                drawLeft(subOverride.isEmpty ? "V-LOG · CINEMA" : subOverride, x: border, y: midY + fontSize * 0.55,
+                         font: text.uiFont(size: fontSize * 0.78, weight: .medium), color: cyan, kern: fontSize * 0.12)
+                drawParamsRight(parts: [aspectText] + paramParts, rightEdge: size.width - border,
+                                y: midY - fontSize * 0.50, baseSize: fontSize * 0.86,
+                                color: UIColor(white: 0.82, alpha: 1), maxWidth: size.width * 0.56)
             case .kodakMarkTL, .kodakMarkBL:
                 // 无边框，标志直接印于画面内（左上/左下），下方小字参数
                 let yellow = UIColor(red: 1.0, green: 0.78, blue: 0.05, alpha: 1)
@@ -1383,6 +1415,7 @@ enum FrameRenderer {
 }
 
 import SwiftUI
+import UniformTypeIdentifiers
 import CoreImage
 import Photos
 import PhotosUI
@@ -1736,7 +1769,9 @@ enum SpectralDarkroom {
         if format == "无" { return image }
         let w = image.size.width
         let edgeH: CGFloat = format == "120" ? w * 0.045 : w * 0.085
-        let size = CGSize(width: w, height: image.size.height + edgeH * 2)
+        // 底边加高一截文字带：齿孔行与文字行上下分开，绝不重叠
+        let textBand: CGFloat = format == "120" ? edgeH * 0.9 : edgeH * 0.85
+        let size = CGSize(width: w, height: image.size.height + edgeH * 2 + textBand)
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
         return UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
             let cg = ctx.cgContext
@@ -1749,7 +1784,7 @@ enum SpectralDarkroom {
                 let gap = format == "Super8" ? w * 0.055 : w * 0.045
                 var x = gap * 0.4
                 while x < w - holeW {
-                    for yy in [edgeH * 0.24, size.height - edgeH * 0.76] {
+                    for yy in [edgeH * 0.24, edgeH + image.size.height + edgeH * 0.24] {
                         let r = CGRect(x: x, y: yy, width: holeW, height: holeH)
                         cg.addPath(UIBezierPath(roundedRect: r, cornerRadius: holeW * 0.28).cgPath)
                         cg.fillPath()
@@ -1761,7 +1796,7 @@ enum SpectralDarkroom {
                 .font: UIFont.monospacedSystemFont(ofSize: edgeH * 0.34, weight: .semibold),
                 .foregroundColor: UIColor(red: 0.95, green: 0.62, blue: 0.18, alpha: 0.95)]
             let text = "\(label)  \(format)  ▸ 1A   2   2A   3   3A   4   4A"
-            (text as NSString).draw(at: CGPoint(x: w * 0.06, y: size.height - edgeH * 0.62), withAttributes: attrs)
+            (text as NSString).draw(at: CGPoint(x: w * 0.06, y: size.height - textBand * 0.82), withAttributes: attrs)
         }
     }
 
@@ -1817,6 +1852,11 @@ struct DarkroomView: View {
     @State private var developing = false
     @State private var safelightPulse = false
     @State private var washPulse = false
+    @State private var showImportMenu = false
+    @State private var showPhotoPicker = false
+    @State private var showCameraPicker = false
+    @State private var showFileImporter = false
+    @State private var washRipple = false
 
     private var film: FilmStock { SpectralDarkroom.films.first { $0.id == filmId } ?? SpectralDarkroom.films[0] }
     private var paper: PhotoPaper { SpectralDarkroom.papers.first { $0.id == paperId } ?? SpectralDarkroom.papers[0] }
@@ -1858,6 +1898,30 @@ struct DarkroomView: View {
         .onAppear { safelightPulse = true }
         .onChange(of: pickerItem) { item in load(item, second: false) }
         .photosPicker(isPresented: $pickerSecond, selection: $pickerItem, matching: .images)
+        .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItem, matching: .images)
+        .sheet(isPresented: $showCameraPicker) {
+            DarkroomCameraPicker { im in
+                if let im { source = im; render() }
+            }
+            .ignoresSafeArea()
+        }
+        .fileImporter(isPresented: $showFileImporter,
+                      allowedContentTypes: [.image, .rawImage],
+                      allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url), let im = UIImage(data: data) {
+                    source = im; render()
+                } else { status = "文件读不出来，换一张试试" }
+            }
+        }
+        .confirmationDialog("导入底片", isPresented: $showImportMenu, titleVisibility: .visible) {
+            Button("拍照") { showCameraPicker = true }
+            Button("从相册导入") { showPhotoPicker = true }
+            Button("从文件导入") { showFileImporter = true }
+            Button("取消", role: .cancel) {}
+        }
         .sheet(isPresented: $showTable) { lightTableView }
     }
 
@@ -1911,6 +1975,18 @@ struct DarkroomView: View {
                         .contrast(0.55 + 0.45 * developProgress)
                         .brightness(-0.18 * (1 - developProgress))
                         .shadow(color: .black.opacity(0.6), radius: 12, y: 6)
+                    if developing || washRipple {
+                        // 药水波纹：一圈圈扩散的琥珀涟漪
+                        ForEach(0..<3, id: \.self) { i in
+                            Circle()
+                                .stroke(amber.opacity(washRipple ? 0.0 : 0.45), lineWidth: 1.6)
+                                .frame(width: 90 + CGFloat(i) * 70, height: 90 + CGFloat(i) * 70)
+                                .scaleEffect(washRipple ? 1.9 : 0.55)
+                                .animation(.easeOut(duration: 1.5).delay(Double(i) * 0.28),
+                                           value: washRipple)
+                        }
+                        .allowsHitTesting(false)
+                    }
                     if developing {
                         VStack {
                             Spacer()
@@ -1935,12 +2011,14 @@ struct DarkroomView: View {
                         Text("药水盘已备好")
                             .font(.system(size: 15, weight: .semibold, design: .serif))
                             .foregroundColor(paperWhite.opacity(0.9))
-                        Text("导入一张照片，看它在红灯下慢慢显影")
+                        Text("点药水盘导入一张照片，看它在红灯下慢慢显影")
                             .font(.system(size: 11.5)).foregroundColor(dimText)
                     }
                     .frame(height: 230)
                 }
             }
+            .contentShape(RoundedRectangle(cornerRadius: 18))
+            .onTapGesture { showImportMenu = true }
             HStack(spacing: 8) {
                 Circle().fill(developing ? amber : safelight).frame(width: 7, height: 7)
                     .shadow(color: developing ? amber : safelight, radius: 5)
@@ -1955,7 +2033,7 @@ struct DarkroomView: View {
 
     private var actionRow: some View {
         HStack(spacing: 10) {
-            PhotosPicker(selection: $pickerItem, matching: .images) {
+            Button { showImportMenu = true } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "photo.on.rectangle.angled")
                     Text(source == nil ? "导入底片" : "换一张")
@@ -1967,6 +2045,7 @@ struct DarkroomView: View {
                     .fill(LinearGradient(colors: [amber, Color(red: 0.92, green: 0.48, blue: 0.12)],
                                          startPoint: .top, endPoint: .bottom)))
             }
+            .buttonStyle(.plain)
             if edgeFormat == "半格" {
                 Button { pickerSecond = true } label: {
                     HStack(spacing: 6) {
@@ -1983,10 +2062,22 @@ struct DarkroomView: View {
             }
             Button {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.55)) {
                     washPulse.toggle()
                 }
-                save()
+                // 冲洗特效：药水波纹扩散 + 影像重新显影渐显，再保存
+                washRipple = false
+                developing = true
+                developProgress = 0.15
+                status = "药水晃动，影像显影中…"
+                DispatchQueue.main.async { washRipple = true }
+                withAnimation(.easeOut(duration: 1.5)) { developProgress = 1 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.55) {
+                    developing = false
+                    washRipple = false
+                    save()
+                }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "square.and.arrow.down")
@@ -2175,6 +2266,28 @@ struct DarkroomView: View {
     private var edgePanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHead("边框", "FILM EDGE · 可换可关")
+            // 品牌招牌边框（与拍摄边框同一套渲染）
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(["哈苏白边", "徕卡白框", "柯达胶卷", "富士红银", "理光GR", "松下", "法新社"], id: \.self) { name in
+                        let selected = edgeFormat == name
+                        Button {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            edgeFormat = name; render()
+                        } label: {
+                            Text(name).font(.system(size: 12, weight: selected ? .bold : .regular))
+                                .foregroundColor(selected ? .black.opacity(0.9) : paperWhite.opacity(0.88))
+                                .padding(.horizontal, 13).padding(.vertical, 9)
+                                .background(RoundedRectangle(cornerRadius: 9)
+                                    .fill(selected ? amber : Color.white.opacity(0.06)))
+                                .overlay(RoundedRectangle(cornerRadius: 9)
+                                    .stroke(selected ? amber : Color.white.opacity(0.14), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
             HStack(spacing: 8) {
                 ForEach(["无", "135", "半格", "120", "Super8", "70mm"], id: \.self) { fmt in
                     let selected = edgeFormat == fmt
@@ -2393,7 +2506,23 @@ struct DarkroomView: View {
                                                          exposure: e, contrast: ct) ?? second
                 out = SpectralDarkroom.halfFrameComposite(current, secondOut, label: f.name.uppercased())
             } else if let current = out {
-                out = SpectralDarkroom.addFilmEdge(current, format: edge, label: f.name.uppercased())
+                let brandStyle: FrameStyle? = switch edge {
+                case "哈苏白边": .hasselWide
+                case "徕卡白框": .leica
+                case "柯达胶卷": .kodak
+                case "富士红银": .fuji
+                case "理光GR": .ricoh
+                case "松下": .pana
+                case "法新社": .afp
+                default: nil
+                }
+                if let brandStyle {
+                    out = FrameRenderer.render(photo: current, style: brandStyle,
+                                               aspectLabel: "", presetName: f.name,
+                                               iso: 400, shutter: 1.0 / 125, focal: "")
+                } else {
+                    out = SpectralDarkroom.addFilmEdge(current, format: edge, label: f.name.uppercased())
+                }
             }
             DispatchQueue.main.async {
                 preview = out
@@ -2436,6 +2565,32 @@ struct DarkroomView: View {
                     if ok { lightTable.append(preview) }
                 }
             }
+        }
+    }
+}
+
+private struct DarkroomCameraPicker: UIViewControllerRepresentable {
+    let onPick: (UIImage?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = UIImagePickerController.isSourceTypeAvailable(.camera) ? .camera : .photoLibrary
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ vc: UIImagePickerController, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let parent: DarkroomCameraPicker
+        init(_ parent: DarkroomCameraPicker) { self.parent = parent }
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            parent.onPick(info[.originalImage] as? UIImage)
+            parent.dismiss()
+        }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.onPick(nil)
+            parent.dismiss()
         }
     }
 }

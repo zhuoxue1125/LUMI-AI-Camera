@@ -1,4 +1,4 @@
-// X相机 v1.2 内置资源（clean-room 工程内嵌，用户分享文件夹公开文件）。
+// zcam v1.2 内置资源（clean-room 工程内嵌，用户分享文件夹公开文件）。
 // LUT：原 33 点 .cube 全精度 uint8 量化，base64 内嵌（v1.3.1 起不降采样）；
 // 快门声：原 wav 原样 base64 内嵌。因构建推送通道只收 UTF-8 文本，故不以二进制资源文件形式入仓。
 import Foundation
