@@ -129,7 +129,7 @@ extension XCamMode {
         case .pana: return "石墨青 · LUMIX 电影"
         }
     }
-    var skinTitle: String { self == .hassel ? "哈苏XPan" : name }
+    var skinTitle: String { name }
     /// 取景品牌大字 + 副刻字
     var brandTitle: String {
         switch self {
@@ -2162,11 +2162,6 @@ struct ContentView: View {
                           : .system(size: 15, weight: .heavy))
                     .tracking(xcamMode == .leica ? 4 : 2)
                     .foregroundColor(palette.plateText)
-                    .lineLimit(1)
-                Text(xcamMode.brandSubtitle)
-                    .font(.system(size: 7.5, weight: .semibold))
-                    .tracking(2)
-                    .foregroundColor(palette.plateText.opacity(0.62))
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)

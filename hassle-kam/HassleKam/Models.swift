@@ -95,7 +95,7 @@ enum XCamMode: String, CaseIterable, Identifiable {
         switch self {
         case .kodak: return "Portra 400"
         case .leica: return "Leica M9"
-        case .hassel: return "XPan Chrome"
+        case .hassel: return "Chrome"
         case .afp: return "AFP 强红"
         case .fuji: return "经典负片"
         case .ricoh: return "GR 正片"
@@ -114,7 +114,7 @@ enum XCamMode: String, CaseIterable, Identifiable {
                               contrast: 1.10, temperature: 6350, tint: 3,
                               vibrance: 0.10, vignette: 0.26)
         case .hassel:
-            return FilmPreset(id: "xcam_hassel", name: "哈苏 · XPan Chrome", saturation: 1.06,
+            return FilmPreset(id: "xcam_hassel", name: "哈苏 · Chrome", saturation: 1.06,
                               contrast: 1.05, temperature: 6320, tint: 1,
                               vibrance: 0.12, vignette: 0.16)
         case .afp:
@@ -571,7 +571,7 @@ struct FilmPreset: Identifiable, Equatable, Codable {
                    temperature: 6600, tint: 4, vibrance: 0.04, fade: 0.12, grain: 0.04, vignette: 0.14),
         FilmPreset(id: "landscape", name: "风光", saturation: 1.18, contrast: 1.08,
                    temperature: 6200, vibrance: 0.35, vignette: 0.15),
-        FilmPreset(id: "xpan_slide", name: "XPAN 正片", saturation: 1.22, contrast: 1.14,
+        FilmPreset(id: "xpan_slide", name: "正片", saturation: 1.22, contrast: 1.14,
                    temperature: 6100, vibrance: 0.30, grain: 0.04, vignette: 0.25),
         FilmPreset(id: "golden", name: "黄金时刻", saturation: 1.12, contrast: 1.04,
                    temperature: 5200, tint: 8, vibrance: 0.25, grain: 0.03, vignette: 0.20),
@@ -1355,7 +1355,7 @@ enum FrameRenderer {
                 let titleFont = text.fontChoice == "default"
                     ? FrameTextSettings(fontChoice: "serif").uiFont(size: fontSize * 1.02, weight: .semibold)
                     : text.uiFont(size: fontSize * 1.02, weight: .semibold)
-                drawLeft(brand("HASSELBLAD  XPan"), x: border + dotR * 2 + fontSize * 0.4,
+                drawLeft(brand("HASSELBLAD"), x: border + dotR * 2 + fontSize * 0.4,
                          y: midY - fontSize * 0.60, font: titleFont, color: ink, kern: fontSize * 0.10)
                 drawParamsRight(parts: [aspectText] + paramParts, rightEdge: size.width - border,
                                 y: midY - fontSize * 0.55, baseSize: fontSize * 0.86,

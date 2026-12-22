@@ -793,7 +793,7 @@ final class CameraManager: NSObject, ObservableObject {
                           upscaleFactor: nil, allowProRAW: false, message: "已保存到相册")
         case .pano:
             captureSingle(quality: .quality, applyFrame: true, aspectOverride: .xpan,
-                          upscaleFactor: nil, allowProRAW: true, message: "XPAN 全景已保存")
+                          upscaleFactor: nil, allowProRAW: true, message: "全景已保存")
         case .up:
             captureSingle(quality: .quality, applyFrame: true, aspectOverride: nil,
                           upscaleFactor: 2, allowProRAW: false, message: "UP 超高像素已保存")
