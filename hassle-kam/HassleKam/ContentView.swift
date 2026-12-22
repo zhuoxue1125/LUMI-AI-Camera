@@ -335,7 +335,7 @@ struct LeatherView: View {
                                 .shadow(color: .black.opacity(0.35), radius: 1.5, y: 1)
                         }
                     }
-                    .frame(height: UIScreen.main.bounds.width > UIScreen.main.bounds.height ? 150 : 174)
+                    .frame(height: UIScreen.main.bounds.width > UIScreen.main.bounds.height ? 150 : 192)
                     Rectangle().fill(stripe).frame(height: mode == .kodak ? 5 : 2.5)
                     Spacer()
                 }
@@ -2168,13 +2168,11 @@ struct ContentView: View {
                     .foregroundColor(palette.plateText)
                     .shadow(color: Color.black.opacity(0.25), radius: 0, x: 0, y: 0.7)
                     .lineLimit(1)
-                if !isLandscapeUI {
                 Text(xcamMode.brandSubtitle)
                     .font(.system(size: 8.5, weight: .semibold))
                     .tracking(2.6)
                     .foregroundColor(palette.plateText.opacity(0.62))
                     .lineLimit(1)
-                }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, isLandscapeUI ? 1 : 5)
