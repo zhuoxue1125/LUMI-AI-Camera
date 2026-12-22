@@ -732,7 +732,7 @@ final class MotionOrientationMonitor: ObservableObject {
             guard abs(x) > 0.55 || abs(y) > 0.55 else { return }
             let next: UIDeviceOrientation
             if abs(x) > abs(y) + 0.18 {
-                next = x < 0 ? .landscapeLeft : .landscapeRight
+                next = x > 0 ? .landscapeLeft : .landscapeRight
             } else if abs(y) > abs(x) + 0.18 {
                 next = y < 0 ? .portrait : .portraitUpsideDown
             } else { return }

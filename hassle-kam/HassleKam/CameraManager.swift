@@ -16,6 +16,7 @@ struct HKPreviewConfig {
     var peaking = false
     var zebra = false
     var isFront = false
+    var isPortrait = true
 }
 
 @MainActor
@@ -197,7 +198,8 @@ final class CameraManager: NSObject, ObservableObject {
     func syncPreviewConfig() {
         let cfg = HKPreviewConfig(preset: preset, lut: lut, intensity: lutIntensity,
                                 postAdjust: postAdjustLUT, ratio: effectiveRatio,
-                                peaking: showPeaking, zebra: showZebra, isFront: isFront)
+                                peaking: showPeaking, zebra: showZebra, isFront: isFront,
+                                isPortrait: !deviceOrientation.isLandscape)
         previewConfigLock.lock(); previewConfig = cfg; previewConfigLock.unlock()
     }
     nonisolated func currentPreviewConfig() -> HKPreviewConfig {
@@ -1637,7 +1639,8 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         nightLock.unlock()
         if accumulating {
             var rawFrame = CIImage(cvPixelBuffer: pb)
-            if currentPreviewConfig().isFront { rawFrame = rawFrame.oriented(.left) }
+            let ncfg = currentPreviewConfig()
+            if ncfg.isFront && ncfg.isPortrait { rawFrame = rawFrame.oriented(.left) }
             var frame = ImagePipeline.crop(rawFrame, ratio: ratio)
             if frame.extent.width > 1280 {
                 let s = 1280 / frame.extent.width
@@ -1689,7 +1692,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         }
         // 前摄预览向左转 90°（逆时针）：连接角在部分输出上不生效，
         // 显式 CI 旋转保证取景方向与用户反馈一致，裁切前旋转保画幅。
-        if cfg.isFront { raw = raw.oriented(.left) }
+        if cfg.isFront && cfg.isPortrait { raw = raw.oriented(.left) }
         var img = ImagePipeline.crop(raw, ratio: cfg.ratio)
         img = ImagePipeline.applyPreview(img, preset: cfg.preset, lut: cfg.lut,
                                          intensity: cfg.intensity, postAdjust: cfg.postAdjust)
