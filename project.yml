@@ -1,0 +1,33 @@
+name: HassleKam
+options:
+  bundleIdPrefix: com.zhuoxue
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  HassleKam:
+    type: application
+    platform: iOS
+    sources:
+      - HassleKam
+    info:
+      path: HassleKam/Info.plist
+      properties:
+        CFBundleDisplayName: zcam
+        UILaunchStoryboardName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSCameraUsageDescription: zcam 需要相机权限进行取景拍摄
+        NSPhotoLibraryAddUsageDescription: zcam 需要相册权限保存照片
+        UIRequiresFullScreen: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zhuoxue.xcam
+        MARKETING_VERSION: "1.5.4"
+        CURRENT_PROJECT_VERSION: "154"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
