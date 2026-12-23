@@ -17,8 +17,8 @@ struct HKPreviewConfig {
     var zebra = false
     var isFront = false
     var isPortrait = true
-    /// UIDeviceOrientation rawValue，随帧走（切方向瞬间旧帧不套新角）
-    var orientationRaw: Int = 1
+    /// 与 capture connection 同源的顺时针旋转角；自绘预览在 CI 中应用。
+    var rotationAngle: CGFloat = 90
     var lowPower = false
 }
 
@@ -201,6 +201,8 @@ final class CameraManager: NSObject, ObservableObject {
     nonisolated func rotationLockedSnapshot() -> Bool { rotationLocked }
     func setRotationLocked(_ locked: Bool) {
         rotationLocked = locked
+        // 锁定开关同时影响 CI 预览帧与 AVCaptureConnection，必须立即更新同一快照。
+        syncPreviewConfig()
         let pos = position
         sessionQueue.async { [weak self] in self?.applyConnectionSettings(position: pos) }
     }
@@ -214,16 +216,23 @@ final class CameraManager: NSObject, ObservableObject {
             self.rotationCoordinator = coordinator
             // 先读当前值再观察（官方要点：KVO 只报后续变化）
             self.coordinatorCaptureAngle = coordinator.videoRotationAngleForHorizonLevelCapture
+            self.syncPreviewConfig()
             let pos = self.position
             self.sessionQueue.async { [weak self] in self?.applyConnectionSettings(position: pos) }
             self.rotationObservation = coordinator.observe(
                 \.videoRotationAngleForHorizonLevelCapture, options: .new
             ) { [weak self, weak coordinator] _, change in
-                guard let self, let angle = change.newValue,
-                      self.rotationCoordinator === coordinator else { return }
-                self.coordinatorCaptureAngle = angle
-                let pos = self.position
-                self.sessionQueue.async { [weak self] in self?.applyConnectionSettings(position: pos) }
+                guard let angle = change.newValue else { return }
+                DispatchQueue.main.async { [weak self, weak coordinator] in
+                    guard let self, self.rotationCoordinator === coordinator else { return }
+                    self.coordinatorCaptureAngle = angle
+                    // 预览 CI 与照片/视频 connection 使用同一旋转角，避免前后摄各自猜方向。
+                    self.syncPreviewConfig()
+                    let pos = self.position
+                    self.sessionQueue.async { [weak self] in
+                        self?.applyConnectionSettings(position: pos)
+                    }
+                }
             }
         }
     }
@@ -269,7 +278,8 @@ final class CameraManager: NSObject, ObservableObject {
                                 postAdjust: postAdjustLUT, ratio: effectiveRatio,
                                 peaking: showPeaking, zebra: showZebra, isFront: isFront,
                                 isPortrait: !deviceOrientation.isLandscape,
-                                orientationRaw: deviceOrientation.rawValue,
+                                rotationAngle: rotationLocked ? 90
+                                    : (coordinatorCaptureAngle ?? connectionRotationAngle),
                                 lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
                                     || ProcessInfo.processInfo.thermalState == .serious
                                     || ProcessInfo.processInfo.thermalState == .critical)
@@ -552,8 +562,10 @@ final class CameraManager: NSObject, ObservableObject {
                 if conn.automaticallyAdjustsVideoMirroring {
                     conn.automaticallyAdjustsVideoMirroring = false
                 }
-                // 只镜像预览（照镜子）；成片/Live 视频不镜像，同系统相机
-                let mirror = output === videoOutput && pos == .front
+                // 自绘预览在 CI 完成旋转后再按屏幕坐标水平镜像；
+                // 若先在传感器坐标镜像，横屏旋转 90° 后会变成上下翻转。
+                // 照片/Live 视频保持不镜像，与系统相机一致。
+                let mirror = false
                 if conn.isVideoMirrored != mirror {
                     conn.isVideoMirrored = mirror
                 }
@@ -1852,30 +1864,27 @@ final class CameraManager: NSObject, ObservableObject {
 // MARK: - 预览帧 / Night ART 累积
 
 extension CameraManager {
-    /// 预览帧摆正：连接角恒 0，帧为传感器原生横向。按设备方向把帧转到
-    /// 「内容坐标」正向（内容即手动旋转的整套 UI，横屏时其顶边朝机顶）。
-    /// 角度表（顺时针，WebRTC/传感器实测）：竖屏 90（前后同）、倒置 270
-    /// （前后同）、landscapeLeft 后 0/前 180、landscapeRight 后 180/前 0。
-    /// 前后摄横屏差 180° 是传感器朝向差，此前前后同角正是前置横躺根因。
-    /// CIImage 坐标 y 向上，CGAffineTransform 正角为逆时针，故取负。
-    nonisolated static func orientPreviewFrame(_ img: CIImage, orientationRaw: Int,
-                                               isFront: Bool, locked: Bool) -> CIImage {
-        let cw: CGFloat
-        if locked {
-            cw = 90
-        } else {
-            switch UIDeviceOrientation(rawValue: orientationRaw) ?? .portrait {
-            case .landscapeLeft: cw = isFront ? 180 : 0
-            case .landscapeRight: cw = isFront ? 0 : 180
-            case .portraitUpsideDown: cw = 270
-            default: cw = 90
-            }
+    /// 自绘预览使用 RotationCoordinator 的 capture 角，和照片/视频输出共用
+    /// 同一套设备坐标校准。先旋转到屏幕正向，再对前摄做屏幕坐标水平镜像；
+    /// 这样横屏时不会把“左右镜像”旋成“上下翻转”。
+    nonisolated static func orientPreviewFrame(_ img: CIImage, rotationAngle: CGFloat,
+                                                isFront: Bool) -> CIImage {
+        let normalizedAngle = ((rotationAngle.truncatingRemainder(dividingBy: 360)) + 360)
+            .truncatingRemainder(dividingBy: 360)
+        var output = img
+        if normalizedAngle > 0.5 && abs(normalizedAngle - 360) > 0.5 {
+            output = output.transformed(by: CGAffineTransform(
+                rotationAngle: -normalizedAngle * .pi / 180))
+            output = output.transformed(by: CGAffineTransform(
+                translationX: -output.extent.origin.x, y: -output.extent.origin.y))
         }
-        guard cw != 0 else { return img }
-        let rotated = img.transformed(by: CGAffineTransform(rotationAngle: -cw * .pi / 180))
-        // 旋转后 extent 原点偏移，归一化回 (0,0) 防裁切/滤镜错位
-        return rotated.transformed(by: CGAffineTransform(
-            translationX: -rotated.extent.origin.x, y: -rotated.extent.origin.y))
+        if isFront {
+            let extent = output.extent
+            output = output.transformed(by: CGAffineTransform(scaleX: -1, y: 1))
+            output = output.transformed(by: CGAffineTransform(
+                translationX: extent.minX + extent.maxX, y: 0))
+        }
+        return output
     }
 }
 
@@ -1897,8 +1906,8 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         if accumulating {
             var rawFrame = CIImage(cvPixelBuffer: pb)
             let ncfg = currentPreviewConfig()
-            rawFrame = Self.orientPreviewFrame(rawFrame, orientationRaw: ncfg.orientationRaw,
-                                               isFront: ncfg.isFront, locked: rotationLockedSnapshot())
+            rawFrame = Self.orientPreviewFrame(rawFrame, rotationAngle: ncfg.rotationAngle,
+                                               isFront: ncfg.isFront)
             var frame = ImagePipeline.crop(rawFrame, ratio: ratio)
             if frame.extent.width > 1280 {
                 let s = 1280 / frame.extent.width
@@ -1949,8 +1958,8 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             // Lanczos 降采样比仿射缩放清晰（取景糊/条纹感来源之一）
             raw = ImagePipeline.upscale(raw, scale: previewCap / rawLong)
         }
-        raw = Self.orientPreviewFrame(raw, orientationRaw: cfg.orientationRaw,
-                                      isFront: cfg.isFront, locked: rotationLockedSnapshot())
+        raw = Self.orientPreviewFrame(raw, rotationAngle: cfg.rotationAngle,
+                                      isFront: cfg.isFront)
         var img = ImagePipeline.crop(raw, ratio: cfg.ratio)
         img = ImagePipeline.applyPreview(img, preset: cfg.preset, lut: cfg.lut,
                                          intensity: cfg.intensity, postAdjust: cfg.postAdjust)
@@ -1980,6 +1989,11 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.previewInFlight = false
+            // 方向/前后摄切换期间，丢弃按旧坐标系完成的最后一帧，
+            // 避免旧方向画面在新 UI 已旋转后短暂闪回。
+            let latest = self.currentPreviewConfig()
+            guard abs(latest.rotationAngle - cfg.rotationAngle) < 0.5,
+                  latest.isFront == cfg.isFront else { return }
             self.previewImage = preview
             self.previewStore.image = preview
             if let hist { self.histogram = hist }

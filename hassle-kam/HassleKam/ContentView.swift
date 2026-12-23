@@ -853,36 +853,62 @@ final class MotionOrientationMonitor: ObservableObject {
     private let motion = CMMotionManager()
     private var pending: UIDeviceOrientation? = nil
     private var pendingCount = 0
+    private var hasInitialOrientation = false
+    // 30Hz 下连续 5 帧约 170ms，过滤临界角度的短暂抖动。
+    private let requiredStableSamples = 5
+
     func start() {
         guard motion.isDeviceMotionAvailable, !motion.isDeviceMotionActive else { return }
-        // 与水平仪同一重力源、30Hz：此前加速度计 6Hz + 0.18 迟滞，
-        // 要倾斜约 55° 才翻控件，而连接角约 45° 就翻取景，
-        // 录屏里取景先转、控件后转，明显不同步。
+        pending = nil
+        pendingCount = 0
+        hasInitialOrientation = false
         motion.deviceMotionUpdateInterval = 1.0 / 30.0
         motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
             guard let self, let g = data?.gravity else { return }
-            // 平放（重力主要沿 z）保持上一方向
-            guard (g.x * g.x + g.y * g.y).squareRoot() > 0.35 else { return }
-            // a：0 竖屏 / +90 机顶朝右(landscapeRight) / -90 机顶朝左
-            // (landscapeLeft) / ±180 倒置。45° 分界与系统/协调器一致。
-            let a = atan2(g.x, -g.y) * 180 / .pi
-            let next: UIDeviceOrientation
-            switch a {
-            case 45..<135: next = .landscapeRight
-            case -135 ..< -45: next = .landscapeLeft
-            case 135...180, -180 ..< -135: next = .portraitUpsideDown
-            default: next = .portrait
+            // 平放时重力主要沿 z，保持上一方向，避免桌面误触发。
+            guard (g.x * g.x + g.y * g.y).squareRoot() > 0.40 else { return }
+            let angle = atan2(g.x, -g.y) * 180 / .pi
+            let candidate: UIDeviceOrientation
+            // 50° 才进入横屏，给 45° 分界留出缓冲区。
+            // CoreMotion 重力坐标与 UIDeviceOrientation 的 left/right 命名相反：
+            // 设备向左转时 g.x 为正，因此映射到 landscapeLeft。
+            // 本 App 不支持倒置 UI，接近 ±180° 时保持竖屏，不把预览单独转 180°。
+            switch angle {
+            case 50..<130: candidate = .landscapeLeft
+            case -130 ..< -50: candidate = .landscapeRight
+            default: candidate = .portrait
             }
-            if next == self.orientation { self.pending = nil; self.pendingCount = 0; return }
-            // 连续 2 个样本（约 66ms）才翻，防 45° 临界抖动来回跳
-            if self.pending == next { self.pendingCount += 1 } else {
-                self.pending = next; self.pendingCount = 1
+            // 首帧直接确定初始握持方向，避免横屏启动时先显示一帧竖屏。
+            if !self.hasInitialOrientation {
+                self.hasInitialOrientation = true
+                self.orientation = candidate
+                self.pending = nil
+                self.pendingCount = 0
+                return
             }
-            if self.pendingCount >= 2 {
-                self.orientation = next
-                self.pending = nil; self.pendingCount = 0
+            if candidate == self.orientation {
+                self.pending = nil
+                self.pendingCount = 0
+                return
+            }
+            if self.pending == candidate {
+                self.pendingCount += 1
+            } else {
+                self.pending = candidate
+                self.pendingCount = 1
+            }
+            if self.pendingCount >= self.requiredStableSamples {
+                self.orientation = candidate
+                self.pending = nil
+                self.pendingCount = 0
             }
         }
+    }
+
+    func stop() {
+        motion.stopDeviceMotionUpdates()
+        pending = nil
+        pendingCount = 0
     }
 }
 
@@ -1421,6 +1447,29 @@ struct SheetBackground: ViewModifier {
     }
 }
 
+/// 在应用固定竖屏的前提下，让全屏子页面与相机握持方向一致。
+/// 只旋转页面容器，不改变系统 scene orientation，避免 sheet/fullScreenCover
+/// 与相机预览各自触发一套系统旋转。
+struct OrientationRotatedContainer<Content: View>: View {
+    let orientation: UIDeviceOrientation
+    let content: (CGSize) -> Content
+
+    var body: some View {
+        GeometryReader { geo in
+            let landscape = orientation.isLandscape
+            let angle: Double = orientation == .landscapeLeft ? -90
+                : (orientation == .landscapeRight ? 90 : 0)
+            content(geo.size)
+                .frame(width: landscape ? geo.size.height : geo.size.width,
+                       height: landscape ? geo.size.width : geo.size.height)
+                .rotationEffect(.degrees(angle), anchor: .center)
+                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                .clipped()
+        }
+        .background(Color.black.ignoresSafeArea())
+    }
+}
+
 struct ContentView: View {
     @StateObject private var camera = CameraManager()
     // 水平仪 30Hz 发布：只让水平仪小视图观察，父视图用 @State 存引用不订阅，
@@ -1633,7 +1682,10 @@ struct ContentView: View {
         }
         .onChange(of: autoLandscape) { on in
             let effective: UIDeviceOrientation = on ? motionOrientation.orientation : .portrait
-            withAnimation(.easeInOut(duration: 0.3)) { deviceOrientation = effective }
+            // 方向切换时宽高和旋转角必须同一事务更新，禁止插值动画造成黑边/闪帧。
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { deviceOrientation = effective }
             camera.setDeviceOrientation(effective)
             camera.setRotationLocked(!on)
             // 界面方向也同步：关时只允许竖屏，开时恢复横竖屏
@@ -1676,8 +1728,14 @@ struct ContentView: View {
             withAnimation(.easeOut(duration: 0.25)) { showDevelop = true }
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { syncCameraSession() }
-            else { camera.suspendSession(); level.stop() }
+            if phase == .active {
+                motionOrientation.start()
+                syncCameraSession()
+            } else {
+                motionOrientation.stop()
+                camera.suspendSession()
+                level.stop()
+            }
         }
         .onChange(of: phase) { _ in syncCameraSession() }
         .onChange(of: livePhotoOn) { on in
@@ -1690,9 +1748,13 @@ struct ContentView: View {
         .onChange(of: showLevel) { on in
             if on && phase == .camera { level.start() } else { level.stop() }
         }
-        .sheet(isPresented: $showSettings) { settingsSheet }
-        .fullScreenCover(isPresented: $showGallery) { gallerySheet }
-        .fullScreenCover(isPresented: $showDarkroom) { DarkroomView() }
+                .fullScreenCover(isPresented: $showSettings) { settingsSheet }
+        .fullScreenCover(isPresented: $showGallery) {
+            OrientationRotatedContainer(orientation: deviceOrientation) { _ in gallerySheet }
+        }
+        .fullScreenCover(isPresented: $showDarkroom) {
+            OrientationRotatedContainer(orientation: deviceOrientation) { _ in DarkroomView() }
+        }
         .fileImporter(isPresented: $importingLUT,
                       allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data, UTType(filenameExtension: "bin") ?? .data],
                       allowsMultipleSelection: true) { result in
@@ -2266,29 +2328,36 @@ struct ContentView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "line.3.horizontal")
                             .font(.system(size: 11)).foregroundColor(palette.dimText)
-                        Image(systemName: info.1)
-                            .font(.system(size: 13))
-                            .foregroundColor(info.2 ? palette.accent : palette.bodyText)
-                            .frame(width: 20)
-                        Text(info.0).font(.system(size: 13, weight: info.2 ? .bold : .regular))
-                            .foregroundColor(palette.bodyText).lineLimit(1)
-                        Spacer()
-                        if info.2 {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundColor(palette.accent)
+                        Button { topItemAction(id) } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: info.1)
+                                    .font(.system(size: 13))
+                                    .foregroundColor(info.2 ? palette.accent : palette.bodyText)
+                                    .frame(width: 20)
+                                Text(info.0).font(.system(size: 13, weight: info.2 ? .bold : .regular))
+                                    .foregroundColor(palette.bodyText).lineLimit(1)
+                                Spacer(minLength: 4)
+                                if info.2 {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundColor(palette.accent)
+                                }
+                            }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         Button { togglePin(id) } label: {
                             Image(systemName: topPinned.contains(id) ? "pin.fill" : "pin")
                                 .font(.system(size: 13))
                                 .foregroundColor(topPinned.contains(id) ? palette.accent : palette.dimText)
-                                .frame(width: 36, height: 37)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 12).frame(height: 37)
+                    .padding(.horizontal, 12).frame(minHeight: 44)
                     .contentShape(Rectangle())
                     .background(draggingTopItem == id ? Color.white.opacity(0.10) : Color.clear)
-                    .onTapGesture { topItemAction(id) }
                     .onDrag {
                         draggingTopItem = id
                         return NSItemProvider(object: id as NSString)
@@ -3234,7 +3303,9 @@ struct ContentView: View {
         case "全部", "品牌":
             return !preset.id.hasPrefix("iphone_")
         case "场景":
-            return !preset.id.hasPrefix("iphone_")
+            let note = preset.sceneNote
+            return ["人像", "风光", "夜景", "电影", "日常", "街头", "旅行", "冷调", "黄昏", "复古", "黑白", "通用"]
+                .contains { note.localizedCaseInsensitiveContains($0) }
         case "柯达":
             return ["portra", "ektar", "gold", "vision", "cinestill", "trix", "kodak", "ultramax"]
                 .contains { preset.id.contains($0) || preset.name.lowercased().contains($0) }
@@ -4152,10 +4223,10 @@ struct ContentView: View {
     // MARK: - Sheets
 
     private var settingsSheet: some View {
-        // 设置界面随横屏转动：界面已横屏时系统自动转；旋转锁定下界面
-        // 未转时与取景 UI 同样手动旋转（自动横屏关时 controlRotation=0）
-        GeometryReader { geo in
-            SettingsSheet(palette: palette, contentWidth: abs(controlRotation) == 90 ? geo.size.height : geo.size.width, mode: xcamMode,
+        OrientationRotatedContainer(orientation: deviceOrientation) { size in
+            SettingsSheet(palette: palette,
+                          contentWidth: deviceOrientation.isLandscape ? size.height : size.width,
+                          mode: xcamMode,
                           volumeShutter: $volumeShutter, developAnim: $developAnim, developSpeed: $developSpeed,
                           shutterSoundOn: $shutterSoundOn, shutterStyle: $shutterStyle,
                           autoLandscape: $autoLandscape, voiceShutter: $voiceShutterOn,
@@ -4170,18 +4241,10 @@ struct ContentView: View {
                                   showFramePicker = true
                               }
                           })
-            .frame(width: abs(controlRotation) == 90 ? geo.size.height : geo.size.width,
-                   height: abs(controlRotation) == 90 ? geo.size.width : geo.size.height)
-            .rotationEffect(.degrees(controlRotation))
-            .position(x: geo.size.width / 2, y: geo.size.height / 2)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(LinearGradient(colors: [palette.bodyTop, palette.bodyBottom],
                                    startPoint: .top, endPoint: .bottom)
             .ignoresSafeArea())
-        .presentationDetents([.medium, .large])
-        // 面板底色铺满：sheet 默认白底不再从右边/圆角处露白边
-        .modifier(SheetBackground(palette: palette))
     }
 
     private var gallerySheet: some View {
@@ -4559,8 +4622,10 @@ struct SettingsSheet: View {
                     Text("开启后按任意音量键触发拍摄（系统音量条可能短暂出现）。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
                     EngravedToggle(title: "保存原图", isOn: $saveOriginal, palette: palette)
+                    Text("开启后，保存成片时额外保存一张未加滤镜、未加边框的原始照片。")
+                        .font(.system(size: 11)).foregroundColor(palette.dimText)
                     EngravedToggle(title: "Live 图（实况照片）", isOn: $livePhotoOn, palette: palette)
-                    Text("开启后每张成片之外，同时保存一张未加滤镜、未加边框的原图。")
+                    Text("开启后拍摄实况照片；是否包含完整滤镜效果取决于系统实况照片处理流程。")
                         .font(.system(size: 11)).foregroundColor(palette.dimText)
                     EngravedToggle(title: "关闭地理位置", isOn: Binding(
                         get: { locationOff },
@@ -5906,9 +5971,11 @@ struct PhotoEditorView: View {
                     .foregroundColor(lightTheme ? .black : .white)
                 Button { undo() } label: {
                     Image(systemName: "arrow.uturn.backward").foregroundColor(undoStack.isEmpty ? .gray : Color(hk: 0xFFC72C))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(undoStack.isEmpty)
                 Button { redo() } label: {
                     Image(systemName: "arrow.uturn.forward").foregroundColor(redoStack.isEmpty ? .gray : Color(hk: 0xFFC72C))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(redoStack.isEmpty)
                 Button {
                     undoStack.append(params); redoStack.removeAll()
@@ -5921,9 +5988,11 @@ struct PhotoEditorView: View {
                 }.buttonStyle(.plain)
                 Button { showHistogram.toggle() } label: {
                     Image(systemName: "chart.bar.xaxis").foregroundColor(showHistogram ? Color(hk: 0xFFC72C) : fg.opacity(0.8))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Button { lightTheme.toggle() } label: {
                     Image(systemName: lightTheme ? "moon.fill" : "sun.max.fill").foregroundColor(fg.opacity(0.8))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Menu {
                     Button("导出 3D LUT (.cube 33)") { exportLUT(size: 33) }

@@ -1967,6 +1967,9 @@ struct DarkroomView: View {
     @State private var preview: UIImage? = nil
     @State private var status = "把底片放进药水盘，开始冲洗"
     @State private var lightTable: [UIImage] = []
+    @State private var lightTableFiles: [URL] = []
+    @State private var isSaving = false
+    @State private var renderGeneration = UUID()
     @State private var tableBrightness: Double = 1.0
     @State private var tableRotation = 0.0
     @State private var showTable = false
@@ -2045,7 +2048,10 @@ struct DarkroomView: View {
             }
         }
         .animation(.easeInOut(duration: 0.18), value: showImportMenu)
-        .onAppear { safelightPulse = true }
+        .onAppear {
+            safelightPulse = true
+            loadLightTable()
+        }
         .onChange(of: pickerItem) { item in load(item, second: false) }
         .photosPicker(isPresented: $pickerSecond, selection: $pickerItem, matching: .images)
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItem, matching: .images)
@@ -2230,6 +2236,12 @@ struct DarkroomView: View {
                 washRipple = false
                 developing = true
                 developProgress = 0.15
+                guard edgeFormat != "半格" || secondSource != nil else {
+                    developing = false
+                    status = "半格模式需要先导入第二张照片"
+                    return
+                }
+                guard !isSaving else { return }
                 status = "药水晃动，正在保存…"
                 DispatchQueue.main.async { washRipple = true }
                 withAnimation(.easeOut(duration: 1.5)) { developProgress = 1 }
@@ -2241,7 +2253,7 @@ struct DarkroomView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "square.and.arrow.down")
-                    Text(developing ? "保存中…" : "保存")
+                    Text((developing || isSaving) ? "保存中…" : "保存")
                 }
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(preview == nil ? dimText : paperWhite)
@@ -2252,7 +2264,7 @@ struct DarkroomView: View {
                 .scaleEffect(washPulse ? 1.06 : 1.0)
             }
             .buttonStyle(.plain)
-            .disabled(preview == nil || developing)
+            .disabled(preview == nil || developing || isSaving || (edgeFormat == "半格" && secondSource == nil))
         }
     }
 
@@ -2526,7 +2538,7 @@ struct DarkroomView: View {
                                         .rotationEffect(.degrees(tableRotation + Double((idx % 3) - 1) * 0.8))
                                     Button {
                                         withAnimation(.easeInOut(duration: 0.25)) {
-                                            if idx < lightTable.count { lightTable.remove(at: idx) }
+                                            removeFromLightTable(at: idx)
                                         }
                                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                     } label: {
@@ -2543,7 +2555,7 @@ struct DarkroomView: View {
                                 }
                                 .contextMenu {
                                     Button(role: .destructive) {
-                                        if idx < lightTable.count { lightTable.remove(at: idx) }
+                                        removeFromLightTable(at: idx)
                                     } label: { Label("从观片台删除", systemImage: "trash") }
                                 }
                             }
@@ -2619,20 +2631,29 @@ struct DarkroomView: View {
 
     private func render() {
         guard let source else { return }
+        if edgeFormat == "半格" && secondSource == nil {
+            preview = nil
+            developing = false
+            status = "半格模式：请导入第二张照片后再预览"
+            return
+        }
+        let generation = UUID()
+        renderGeneration = generation
         developing = true
         developProgress = 0
         status = "影像在药水中显影…"
         let f = film, p = paper
-        let c = 0.0, m = 0.0, y = 0.0, e = 0.0, ct = 1.0
         let edge = edgeFormat, second = secondSource
         DispatchQueue.global(qos: .userInitiated).async {
+            // 预览使用较小尺寸，避免频繁切换时占满内存。
             let small = downscale(source, maxSide: 1400)
-            var out = SpectralDarkroom.develop(small, film: f, paper: p, cyan: c, magenta: m,
-                                               yellow: y, exposure: e, contrast: ct)
+            var out = SpectralDarkroom.develop(small, film: f, paper: p,
+                                               cyan: 0, magenta: 0, yellow: 0,
+                                               exposure: 0, contrast: 1.0)
             if edge == "半格", let current = out, let second {
                 let secondOut = SpectralDarkroom.develop(downscale(second, maxSide: 1400), film: f, paper: p,
-                                                         cyan: c, magenta: m, yellow: y,
-                                                         exposure: e, contrast: ct) ?? second
+                                                         cyan: 0, magenta: 0, yellow: 0,
+                                                         exposure: 0, contrast: 1.0) ?? second
                 out = SpectralDarkroom.halfFrameComposite(current, secondOut, label: f.name.uppercased())
             } else if let current = out {
                 let brandStyle: FrameStyle? = switch edge {
@@ -2654,17 +2675,19 @@ struct DarkroomView: View {
                 }
             }
             DispatchQueue.main.async {
+                // 丢弃旧任务结果，防止快速切换胶片时旧预览覆盖新预览。
+                guard renderGeneration == generation else { return }
                 preview = out
                 if out == nil {
                     developing = false
                     developProgress = 1
                     status = "冲洗失败，换一张试试"
                 } else {
-                    // 显影渐显：约 1.6 秒从药水里浮现
                     withAnimation(.easeOut(duration: 1.6)) { developProgress = 1 }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.65) {
+                        guard renderGeneration == generation else { return }
                         developing = false
-                        status = "冲洗完成 · 每次调整都从底片重新计算"
+                        status = "冲洗完成 · 预览已更新"
                     }
                 }
             }
@@ -2681,21 +2704,114 @@ struct DarkroomView: View {
     }
 
     private func save() {
-        guard let preview else { return }
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { st in
-            guard st == .authorized || st == .limited else {
-                DispatchQueue.main.async { status = "无相册保存权限" }; return
+        guard let source, !isSaving else { return }
+        guard edgeFormat != "半格" || secondSource != nil else {
+            status = "半格模式需要先导入第二张照片"
+            return
+        }
+        isSaving = true
+        status = "正在以原图分辨率冲洗并保存…"
+        let f = film, p = paper, edge = edgeFormat, second = secondSource
+        DispatchQueue.global(qos: .userInitiated).async {
+            // 最终成片直接从原始尺寸重新计算，不使用 1400px 预览图。
+            var out = SpectralDarkroom.develop(source, film: f, paper: p,
+                                               cyan: 0, magenta: 0, yellow: 0,
+                                               exposure: 0, contrast: 1.0)
+            if edge == "半格", let current = out, let second {
+                let secondOut = SpectralDarkroom.develop(second, film: f, paper: p,
+                                                         cyan: 0, magenta: 0, yellow: 0,
+                                                         exposure: 0, contrast: 1.0) ?? second
+                out = SpectralDarkroom.halfFrameComposite(current, secondOut, label: f.name.uppercased())
+            } else if let current = out {
+                let brandStyle: FrameStyle? = switch edge {
+                case "哈苏白边": .hasselWide
+                case "徕卡白框": .leica
+                case "柯达胶卷": .kodak
+                case "富士红银": .fuji
+                case "理光GR": .ricoh
+                case "松下": .pana
+                case "法新社": .afp
+                default: nil
+                }
+                if let brandStyle {
+                    out = FrameRenderer.render(photo: current, style: brandStyle,
+                                               aspectLabel: "", presetName: f.name,
+                                               iso: 400, shutter: 1.0 / 125, focal: "")
+                } else {
+                    out = SpectralDarkroom.addFilmEdge(current, format: edge, label: f.name.uppercased())
+                }
             }
-            PHPhotoLibrary.shared().performChanges {
-                PHAssetChangeRequest.creationRequestForAsset(from: preview)
-            } completionHandler: { ok, _ in
-                DispatchQueue.main.async {
-                    status = ok ? "冲洗完成，已存相册（原图未动），也铺上了观片台" : "保存失败"
-                    if ok { lightTable.append(preview) }
+            guard let finalImage = out else {
+                DispatchQueue.main.async { isSaving = false; status = "冲洗失败，无法保存" }
+                return
+            }
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { st in
+                guard st == .authorized || st == .limited else {
+                    DispatchQueue.main.async { isSaving = false; status = "无相册保存权限" }
+                    return
+                }
+                PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAsset(from: finalImage)
+                } completionHandler: { ok, _ in
+                    DispatchQueue.main.async {
+                        isSaving = false
+                        status = ok ? "原图分辨率成片已保存，原底片未修改" : "保存失败"
+                        if ok {
+                            preview = finalImage
+                            appendToLightTable(finalImage)
+                        }
+                    }
                 }
             }
         }
     }
+
+    // 观片台以独立 JPEG 文件持久化，避免把大图塞进 UserDefaults。
+    private var lightTableDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return base.appendingPathComponent("ZCamLightTable", isDirectory: true)
+    }
+
+    private func loadLightTable() {
+        do {
+            try FileManager.default.createDirectory(at: lightTableDirectory, withIntermediateDirectories: true)
+            let urls = try FileManager.default.contentsOfDirectory(at: lightTableDirectory,
+                                                                    includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension.lowercased() == "jpg" }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            let loaded = urls.compactMap { url -> (URL, UIImage)? in
+                guard let image = UIImage(contentsOfFile: url.path) else { return nil }
+                return (url, image)
+            }
+            lightTableFiles = loaded.map(\.0)
+            lightTable = loaded.map(\.1)
+        } catch {
+            status = "观片台记录读取失败"
+        }
+    }
+
+    private func appendToLightTable(_ image: UIImage) {
+        do {
+            try FileManager.default.createDirectory(at: lightTableDirectory, withIntermediateDirectories: true)
+            let url = lightTableDirectory.appendingPathComponent("\(Date().timeIntervalSince1970)-\(UUID().uuidString).jpg")
+            guard let data = image.jpegData(compressionQuality: 0.94) else { return }
+            try data.write(to: url, options: .atomic)
+            lightTable.append(image)
+            lightTableFiles.append(url)
+        } catch {
+            status = "成片已保存，但观片台记录失败"
+        }
+    }
+
+    private func removeFromLightTable(at index: Int) {
+        guard lightTable.indices.contains(index) else { return }
+        lightTable.remove(at: index)
+        if lightTableFiles.indices.contains(index) {
+            let url = lightTableFiles.remove(at: index)
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
 }
 
 private struct DarkroomCameraPicker: UIViewControllerRepresentable {
